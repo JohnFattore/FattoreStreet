@@ -1,8 +1,10 @@
 # One Worktree per PR
 
-Start every new PR in its own git worktree, branched from a fresh `origin/main`. Don't do it by switching branches in the main checkout. Do this without being asked. (This does not apply inside the `claude-code-action` review job itself.)
+Make every new change (code, docs, config, rules) in its own git worktree, branched from a fresh `origin/main`, before the first edit. Never edit, branch, or commit in the main checkout, which stays on `main`. Do this without being asked. (This does not apply inside the `claude-code-action` review job itself.)
 
 Several Claude sessions often share the main checkout. If one session commits with a broad `git add`, or switches or resets the branch, it sweeps up or moves another session's uncommitted work. That once put a Redis cache change inside an unrelated error-handling PR, which took a revert commit and a rebase to separate.
+
+A feature branch left checked out in the main checkout also goes stale once its PR merges. The global status line runs the main checkout's `.claude/statusline-command.sh`, so a stale branch there kept showing a status line segment that `main` had already removed.
 
 ## How
 
