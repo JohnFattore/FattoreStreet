@@ -41,7 +41,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:8.10.3
+    image: redis:8.12.0
     restart: unless-stopped
 
   django:
