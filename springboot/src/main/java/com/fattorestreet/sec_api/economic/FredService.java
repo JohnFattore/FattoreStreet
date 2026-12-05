@@ -1,5 +1,6 @@
 package com.fattorestreet.sec_api.economic;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -8,6 +9,7 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -29,9 +31,23 @@ public class FredService {
     public record FredObservation(LocalDate date, double value) {
     }
 
+    /**
+     * Timeouts bound each FRED call, so a hung upstream fails the public {@code /fred-data} request
+     * instead of holding its servlet thread indefinitely.
+     */
     @Autowired
-    public FredService(@Value("${fred.api-key}") String apiKey) {
-        this(RestClient.builder(), apiKey);
+    public FredService(
+            @Value("${fred.api-key}") String apiKey,
+            @Value("${fred.http.connect-timeout:5s}") Duration connectTimeout,
+            @Value("${fred.http.read-timeout:15s}") Duration readTimeout) {
+        this(RestClient.builder().requestFactory(fredRequestFactory(connectTimeout, readTimeout)), apiKey);
+    }
+
+    static SimpleClientHttpRequestFactory fredRequestFactory(Duration connectTimeout, Duration readTimeout) {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(connectTimeout);
+        requestFactory.setReadTimeout(readTimeout);
+        return requestFactory;
     }
 
     /** Takes the builder so tests can bind a {@code MockRestServiceServer} to it before it is built. */
