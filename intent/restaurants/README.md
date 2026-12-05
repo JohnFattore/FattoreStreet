@@ -20,8 +20,7 @@ anyone can add one, signed in or not, which has to change.
 
 ### Reviews are private to their author
 Applies [data ownership](../accounts/data-ownership.md). A user sees, changes and deletes only their
-own reviews, and a signed-out visitor gets nothing. Today the review list doesn't turn signed-out
-visitors away at the door, which has to change.
+own reviews, and a signed-out visitor gets nothing. A review can't be handed to another account.
 
 ### Exception: Yelp data is kept for now
 This excepts *Only commercially free data is stored or shown* in [principles](../principles.md).

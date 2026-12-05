@@ -12,7 +12,8 @@ screens, next to the tickets that often prompt it.
 ### Only the author can read or write change requests
 It's the author's private work queue, and a queue anyone can rewrite is no record at all. Per *Least
 privilege, no secrets in the repo* in [principles](../principles.md), no other user can create, edit,
-delete or read an entry. Today any signed-in user can do all four, which has to change.
+delete or read an entry, so change requests have no API route and are edited only in the admin
+screens.
 
 ### Each request records what it is, how urgent, how it was resolved and its status
 A bare title doesn't say whether something was done or how. Each entry carries a description, a

@@ -1,12 +1,9 @@
-from rest_framework import viewsets, permissions, generics
-from .models import ChangeRequest, Ticket
-from .serializers import ChangeRequestSerializer, TicketSerializer
+from rest_framework import permissions, generics
+from .models import Ticket
+from .serializers import TicketSerializer
 
-class ChangeRequestViewSet(viewsets.ModelViewSet):
-    queryset = ChangeRequest.objects.all()
-    serializer_class = ChangeRequestSerializer
-    permission_classes = [permissions.IsAuthenticated]
-
+# Change requests have no API: they are the author's private work queue,
+# edited only in Django admin.
 
 class TicketCreateView(generics.CreateAPIView):
     queryset = Ticket.objects.all()
