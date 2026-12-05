@@ -17,16 +17,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
-import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
-import org.springframework.web.client.RestTemplate;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
@@ -34,8 +30,7 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 public class WebService {
     private static final Logger log = LoggerFactory.getLogger(WebService.class);
 
-    private final RestTemplate restTemplate;
-    private final HttpEntity<String> secEntity;
+    private final RestClient restClient;
     private final int secRetryMaxAttempts;
     private final long secRetryBaseBackoffMs;
     private final long secMinIntervalMs;
@@ -46,7 +41,6 @@ public class WebService {
     private static final String CACHE_FILING_INDEX_JSON = "__INDEX_JSON__";
     private static final String CACHE_FULL_SUBMISSION_TXT = "__FULL_TXT__";
 
-    // constructor
     @Autowired
     public WebService(
             @Value("${sec.contact-email}") String secContactEmail,
@@ -55,39 +49,38 @@ public class WebService {
             @Value("${sec.http.retry-max-attempts:3}") int secRetryMaxAttempts,
             @Value("${sec.http.retry-base-backoff-ms:1000}") long secRetryBaseBackoffMs,
             @Value("${sec.http.min-interval-ms:250}") long secMinIntervalMs) {
-        this(new RestTemplate(),
+        this(RestClient.builder().requestFactory(secRequestFactory(secConnectTimeoutMs, secReadTimeoutMs)),
                 secContactEmail,
-                secConnectTimeoutMs,
-                secReadTimeoutMs,
                 secRetryMaxAttempts,
                 secRetryBaseBackoffMs,
                 secMinIntervalMs);
     }
 
+    /**
+     * Takes the builder rather than a built client so tests can bind a {@code MockRestServiceServer} to it.
+     * Timeouts live on the request factory, which the public constructor sets; setting one here would
+     * replace the mock's.
+     */
     WebService(
-            RestTemplate restTemplate,
+            RestClient.Builder restClientBuilder,
             String secContactEmail,
-            int secConnectTimeoutMs,
-            int secReadTimeoutMs,
             int secRetryMaxAttempts,
             long secRetryBaseBackoffMs,
             long secMinIntervalMs) {
-        this.restTemplate = restTemplate;
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(Math.max(secConnectTimeoutMs, 1000));
-        requestFactory.setReadTimeout(Math.max(secReadTimeoutMs, 1000));
-        this.restTemplate.setRequestFactory(requestFactory);
-
-        // Set headers
-        HttpHeaders headers = new HttpHeaders();
-        headers.set("User-Agent", secContactEmail); // required by SEC
-
-        // Save entity with headers
-        this.secEntity = new HttpEntity<>(headers);
+        this.restClient = restClientBuilder
+                .defaultHeader("User-Agent", secContactEmail) // required by SEC
+                .build();
         this.secRetryMaxAttempts = Math.max(secRetryMaxAttempts, 1);
         this.secRetryBaseBackoffMs = Math.max(secRetryBaseBackoffMs, 0);
         this.secMinIntervalMs = Math.max(secMinIntervalMs, 0);
         this.nextSecRequestEpochMs = 0L;
+    }
+
+    private static SimpleClientHttpRequestFactory secRequestFactory(int connectTimeoutMs, int readTimeoutMs) {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(Math.max(connectTimeoutMs, 1000));
+        requestFactory.setReadTimeout(Math.max(readTimeoutMs, 1000));
+        return requestFactory;
     }
 
     /**
@@ -124,40 +117,24 @@ public class WebService {
     // public method
     public Map<Integer, Map<String, String>> fetchSecTickers() {
         String url = "https://www.sec.gov/files/company_tickers.json";
-        ResponseEntity<Map<Integer, Map<String, String>>> response = executeSecRequestWithRetry(
+        return executeSecRequestWithRetry(
                 "SEC ticker index",
-                () -> restTemplate.exchange(
-                        url,
-                        HttpMethod.GET,
-                        secEntity,
-                        new ParameterizedTypeReference<Map<Integer, Map<String, String>>>() {
+                () -> restClient.get()
+                        .uri(url)
+                        .retrieve()
+                        .body(new ParameterizedTypeReference<Map<Integer, Map<String, String>>>() {
                         }));
-        return response.getBody();
     }
 
     public String fetchSecMutualFundTickers() {
         String url = "https://www.sec.gov/files/company_tickers_mf.json";
-        ResponseEntity<String> response = executeSecRequestWithRetry(
-                "SEC mutual fund ticker index",
-                () -> restTemplate.exchange(
-                        url,
-                        HttpMethod.GET,
-                        secEntity,
-                        String.class));
-        return response.getBody();
+        return secGet("SEC mutual fund ticker index", url);
     }
 
     public String fetchFinancials(Long cik) {
         String paddedCik = String.format("%010d", cik);
         String url = "https://data.sec.gov/api/xbrl/companyfacts/CIK" + paddedCik + ".json";
-        ResponseEntity<String> response = executeSecRequestWithRetry(
-                "SEC companyfacts CIK " + paddedCik,
-                () -> restTemplate.exchange(
-                        url,
-                        HttpMethod.GET,
-                        secEntity,
-                        String.class));
-        return response.getBody();
+        return secGet("SEC companyfacts CIK " + paddedCik, url);
     }
 
     public String fetchCompanyConcept(Long cik, String taxonomy, String tag) {
@@ -166,14 +143,7 @@ public class WebService {
         String safeTag = tag == null ? "" : tag.trim();
         String url = "https://data.sec.gov/api/xbrl/companyconcept/CIK"
                 + paddedCik + "/" + safeTaxonomy + "/" + safeTag + ".json";
-        ResponseEntity<String> response = executeSecRequestWithRetry(
-                "SEC companyconcept CIK " + paddedCik + " " + safeTaxonomy + ":" + safeTag,
-                () -> restTemplate.exchange(
-                        url,
-                        HttpMethod.GET,
-                        secEntity,
-                        String.class));
-        return response.getBody();
+        return secGet("SEC companyconcept CIK " + paddedCik + " " + safeTaxonomy + ":" + safeTag, url);
     }
 
     public String fetchSubmissions(Long cik) {
@@ -187,14 +157,7 @@ public class WebService {
             }
         }
         String url = "https://data.sec.gov/submissions/CIK" + paddedCik + ".json";
-        ResponseEntity<String> response = executeSecRequestWithRetry(
-                "SEC submissions CIK " + paddedCik,
-                () -> restTemplate.exchange(
-                        url,
-                        HttpMethod.GET,
-                        secEntity,
-                        String.class));
-        String body = response.getBody();
+        String body = secGet("SEC submissions CIK " + paddedCik, url);
         if (cache != null && body != null) {
             cache.put(cacheKey(cik, "", CACHE_SUBMISSIONS_MAIN), body);
         }
@@ -212,14 +175,7 @@ public class WebService {
             }
         }
         String url = "https://data.sec.gov/submissions/CIK" + paddedCik + "-" + fileName;
-        ResponseEntity<String> response = executeSecRequestWithRetry(
-                "SEC submissions archive CIK " + paddedCik + " file " + fileName,
-                () -> restTemplate.exchange(
-                        url,
-                        HttpMethod.GET,
-                        secEntity,
-                        String.class));
-        String body = response.getBody();
+        String body = secGet("SEC submissions archive CIK " + paddedCik + " file " + fileName, url);
         if (cache != null && body != null) {
             cache.put(cacheKey(cik, "", fileName), body);
         }
@@ -239,14 +195,7 @@ public class WebService {
         }
         String url = "https://www.sec.gov/Archives/edgar/data/" + cikNoPadding + "/"
                 + accessionNoDashes + "/" + primaryDocument;
-        ResponseEntity<String> response = executeSecRequestWithRetry(
-                "SEC filing document " + accessionNumber + "/" + primaryDocument,
-                () -> restTemplate.exchange(
-                        url,
-                        HttpMethod.GET,
-                        secEntity,
-                        String.class));
-        String body = response.getBody();
+        String body = secGet("SEC filing document " + accessionNumber + "/" + primaryDocument, url);
         if (cache != null && body != null) {
             cache.put(cacheKey(cik, accessionNoDashes, primaryDocument), body);
         }
@@ -266,14 +215,7 @@ public class WebService {
         }
         String url = "https://www.sec.gov/Archives/edgar/data/" + cikNoPadding + "/"
                 + accessionNoDashes + "/index.json";
-        ResponseEntity<String> response = executeSecRequestWithRetry(
-                "SEC filing index " + accessionNumber,
-                () -> restTemplate.exchange(
-                        url,
-                        HttpMethod.GET,
-                        secEntity,
-                        String.class));
-        String body = response.getBody();
+        String body = secGet("SEC filing index " + accessionNumber, url);
         if (cache != null && body != null) {
             cache.put(cacheKey(cik, accessionNoDashes, CACHE_FILING_INDEX_JSON), body);
         }
@@ -293,14 +235,7 @@ public class WebService {
         }
         String url = "https://www.sec.gov/Archives/edgar/data/" + cikNoPadding + "/"
                 + accessionNoDashes + "/" + accessionNoDashes + ".txt";
-        ResponseEntity<String> response = executeSecRequestWithRetry(
-                "SEC full submission text " + accessionNumber,
-                () -> restTemplate.exchange(
-                        url,
-                        HttpMethod.GET,
-                        secEntity,
-                        String.class));
-        String body = response.getBody();
+        String body = secGet("SEC full submission text " + accessionNumber, url);
         if (cache != null && body != null) {
             cache.put(cacheKey(cik, accessionNoDashes, CACHE_FULL_SUBMISSION_TXT), body);
         }
@@ -310,14 +245,13 @@ public class WebService {
     public String fetchXbrlFrames(String taxonomy, String tag, String unit, String period) {
         String url = String.format("https://data.sec.gov/api/xbrl/frames/%s/%s/%s/%s.json", taxonomy, tag, unit,
                 period);
-        ResponseEntity<String> response = executeSecRequestWithRetry(
-                "SEC xbrl frame " + taxonomy + "/" + tag + "/" + period,
-                () -> restTemplate.exchange(
-                        url,
-                        HttpMethod.GET,
-                        secEntity,
-                        String.class));
-        return response.getBody();
+        return secGet("SEC xbrl frame " + taxonomy + "/" + tag + "/" + period, url);
+    }
+
+    private String secGet(String requestLabel, String url) {
+        return executeSecRequestWithRetry(
+                requestLabel,
+                () -> restClient.get().uri(url).retrieve().body(String.class));
     }
 
     @SuppressFBWarnings(
@@ -327,7 +261,7 @@ public class WebService {
                     + " instanceof as vacuous. It is kept deliberately: if the interface ever"
                     + " gains a checked exception, this is what keeps the wrapping correct"
                     + " instead of throwing a ClassCastException.")
-    private <T> ResponseEntity<T> executeSecRequestWithRetry(
+    private <T> T executeSecRequestWithRetry(
             String requestLabel,
             SecRequestOperation<T> operation) {
         Exception lastError = null;
@@ -400,7 +334,7 @@ public class WebService {
 
     @FunctionalInterface
     private interface SecRequestOperation<T> {
-        ResponseEntity<T> execute();
+        T execute();
     }
 
     public List<String> getSnP500List() {

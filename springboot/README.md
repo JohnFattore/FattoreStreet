@@ -31,7 +31,7 @@ Application code under `com.fattorestreet.sec_api`: `client` (SEC HTTP / `WebSer
 - Spring Data JPA + Hibernate (PostgreSQL)
 - **Hibernate Envers** — all JPA entities are audited (`@Audited`). Hibernate creates a `revinfo` table and per-entity `*_AUD` tables (for example `assets_AUD`, `daily_prices_AUD`). Expect **large** audit table growth on high-churn data, especially `daily_prices` ingests; plan disk and retention accordingly. The inverse `Asset.listings` collection is `@NotAudited` so listing history is tracked only via `listings_AUD`.
 - Spring Security for the filter chain only (CORS, CSRF-disable, stateless sessions). **No route is authenticated** and the service verifies no tokens: the JWT resource server went with the `/admin/**` routes, and with it Spring Boot's dependency on Django's `SECRET_KEY`
-- Spring `RestTemplate`-based SEC client (`WebService` in `client` package)
+- Spring `RestClient`-based SEC client (`WebService` in `client` package)
 - Bean Validation (`spring-boot-starter-validation`)
 - Spring Cache over Redis (`spring-boot-starter-cache` + `spring-boot-starter-data-redis`, Lettuce) for upstream API responses. Values are stored as JSON, and cache errors are logged and fall through to the upstream (`config/CacheConfig`)
 - Custom pcap/pcapng + IEX-TP binary parser using `ByteBuffer` for HIST TOPS trade extraction

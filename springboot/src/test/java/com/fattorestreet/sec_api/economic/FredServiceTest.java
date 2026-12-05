@@ -5,19 +5,22 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.*;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.springframework.test.web.client.ExpectedCount.once;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.queryParam;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
-@ExtendWith(MockitoExtension.class)
 class FredServiceTest {
+
+    private static final String OBSERVATIONS_URL = "https://api.stlouisfed.org/fred/series/observations";
 
     private static final String PAYLOAD = """
             {"observations": [
@@ -27,19 +30,24 @@ class FredServiceTest {
             ]}
             """;
 
-    @Mock
-    private RestTemplate restTemplate;
-
+    private MockRestServiceServer server;
     private FredService fredService;
 
     @BeforeEach
     void setUp() {
-        fredService = new FredService(restTemplate, "test-key");
+        RestClient.Builder builder = RestClient.builder();
+        server = MockRestServiceServer.bindTo(builder).build();
+        fredService = new FredService(builder, "test-key");
     }
 
     @Test
     void getSeries_parsesSortsAndDropsMissingValues() {
-        when(restTemplate.getForObject(anyString(), eq(String.class))).thenReturn(PAYLOAD);
+        server.expect(once(), requestTo(startsWith(OBSERVATIONS_URL)))
+                .andExpect(queryParam("series_id", "UNRATE"))
+                .andExpect(queryParam("api_key", "test-key"))
+                .andExpect(queryParam("file_type", "json"))
+                .andExpect(requestTo(not(containsString("units="))))
+                .andRespond(withSuccess(PAYLOAD, MediaType.APPLICATION_JSON));
 
         List<FredService.FredObservation> result = fredService.getSeries("UNRATE", false);
 
@@ -49,24 +57,18 @@ class FredServiceTest {
         assertEquals(3.7, result.get(0).value());
         assertEquals(LocalDate.of(2024, 2, 1), result.get(1).date());
         assertEquals(3.9, result.get(1).value());
-
-        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(restTemplate).getForObject(urlCaptor.capture(), eq(String.class));
-        String url = urlCaptor.getValue();
-        assertTrue(url.contains("series_id=UNRATE"));
-        assertTrue(url.contains("api_key=test-key"));
-        assertTrue(url.contains("file_type=json"));
-        assertFalse(url.contains("units=pc1"));
+        server.verify();
     }
 
     @Test
     void getSeries_computeYoyRequestsPc1Units() {
-        when(restTemplate.getForObject(anyString(), eq(String.class))).thenReturn(PAYLOAD);
+        server.expect(once(), requestTo(startsWith(OBSERVATIONS_URL)))
+                .andExpect(queryParam("series_id", "CPIAUCSL"))
+                .andExpect(queryParam("units", "pc1"))
+                .andRespond(withSuccess(PAYLOAD, MediaType.APPLICATION_JSON));
 
         fredService.getSeries("CPIAUCSL", true);
 
-        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(restTemplate).getForObject(urlCaptor.capture(), eq(String.class));
-        assertTrue(urlCaptor.getValue().contains("units=pc1"));
+        server.verify();
     }
 }

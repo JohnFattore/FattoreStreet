@@ -15,7 +15,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -25,13 +27,9 @@ import com.fattorestreet.sec_api.config.CacheConfig;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.ExpectedCount.once;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.queryParam;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 /**
  * Runs the FRED cache against real Redis through Boot's auto-configured {@code RedisCacheManager},
@@ -58,15 +56,19 @@ class FredServiceRedisTest {
     @Import(CacheConfig.class)
     static class Config {
         @Bean
-        RestTemplate restTemplate() {
-            RestTemplate restTemplate = mock(RestTemplate.class);
-            when(restTemplate.getForObject(anyString(), eq(String.class))).thenReturn(PAYLOAD);
-            return restTemplate;
+        RestClient.Builder fredRestClientBuilder() {
+            return RestClient.builder();
         }
 
         @Bean
-        FredService fredService(RestTemplate restTemplate) {
-            return new FredService(restTemplate, "test-key");
+        MockRestServiceServer fredServer(RestClient.Builder fredRestClientBuilder) {
+            return MockRestServiceServer.bindTo(fredRestClientBuilder).build();
+        }
+
+        // Depends on the server so it is bound to the builder before the client is built
+        @Bean
+        FredService fredService(RestClient.Builder fredRestClientBuilder, MockRestServiceServer fredServer) {
+            return new FredService(fredRestClientBuilder, "test-key");
         }
     }
 
@@ -74,7 +76,7 @@ class FredServiceRedisTest {
     private FredService fredService;
 
     @Autowired
-    private RestTemplate restTemplate;
+    private MockRestServiceServer server;
 
     @Autowired
     private StringRedisTemplate redis;
@@ -82,21 +84,28 @@ class FredServiceRedisTest {
     @BeforeEach
     void reset() {
         redis.getRequiredConnectionFactory().getConnection().serverCommands().flushAll();
-        clearInvocations(restTemplate);
+        server.reset();
     }
 
     @Test
     void getSeries_secondCallIsServedFromRedis() {
+        // One expectation: a second request would mean Redis didn't serve the repeat call
+        server.expect(once(), queryParam("series_id", "UNRATE"))
+                .andRespond(withSuccess(PAYLOAD, MediaType.APPLICATION_JSON));
+
         List<FredService.FredObservation> first = fredService.getSeries("UNRATE", false);
         List<FredService.FredObservation> second = fredService.getSeries("UNRATE", false);
 
-        verify(restTemplate, times(1)).getForObject(anyString(), eq(String.class));
+        server.verify();
         assertEquals(first, second);
         assertEquals(new FredService.FredObservation(LocalDate.of(2024, 1, 1), 3.7), second.getFirst());
     }
 
     @Test
     void getSeries_storesPrefixedJsonWithTheFredTtl() {
+        server.expect(once(), queryParam("series_id", "UNRATE"))
+                .andRespond(withSuccess(PAYLOAD, MediaType.APPLICATION_JSON));
+
         fredService.getSeries("UNRATE", true);
 
         String key = "springboot::fred::UNRATE|true";
