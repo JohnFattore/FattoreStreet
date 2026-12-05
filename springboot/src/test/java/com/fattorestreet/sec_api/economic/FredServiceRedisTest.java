@@ -49,8 +49,11 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class FredServiceRedisTest {
 
     // Read from the production compose file rather than pinned here, so a Dependabot bump of
-    // prod Redis moves this test too. Tests run from the springboot/ module directory.
-    private static final Path PROD_COMPOSE = Path.of("..", "deploy", "docker-compose.infra.yml");
+    // prod Redis moves this test too. Resolved from surefire's basedir (the springboot/ module),
+    // not the working directory, which the pom sets to target/.
+    private static final Path PROD_COMPOSE = Path.of(System.getProperty("basedir", ""))
+            .resolve("../deploy/docker-compose.infra.yml")
+            .normalize();
 
     @Container
     @ServiceConnection(name = "redis")
