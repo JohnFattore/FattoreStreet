@@ -166,6 +166,7 @@ Additional conventions:
 - `FRED_API_KEY` — FRED key for the public `POST /fred-data` economic data endpoint
 - `REDIS_URL` — Redis for the FRED response cache, the same key and instance as Django's, default `redis://localhost:6379`; when it's unreachable, responses are simply uncached
 - `FRED_CACHE_TTL` — FRED cache entry lifetime, default `24h`
+- `FRED_HTTP_CONNECT_TIMEOUT`, `FRED_HTTP_READ_TIMEOUT`: per-call FRED HTTP timeouts, default `5s` and `15s`
 
 ### React (`.env.*` per mode)
 - `VITE_APP_DJANGO_URL` — Django base URL (`http://127.0.0.1:8000/` in dev, `https://fattorestreet.com/django/` in production)

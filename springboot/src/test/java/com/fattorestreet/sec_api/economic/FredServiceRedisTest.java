@@ -1,7 +1,13 @@
 package com.fattorestreet.sec_api.economic;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,10 +48,28 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 @Testcontainers(disabledWithoutDocker = true)
 class FredServiceRedisTest {
 
-    // Same exact image as production (deploy/docker-compose.infra.yml)
+    // Read from the production compose file rather than pinned here, so a Dependabot bump of
+    // prod Redis moves this test too. Resolved from surefire's basedir (the springboot/ module),
+    // not the working directory, which the pom sets to target/.
+    private static final Path PROD_COMPOSE = Path.of(System.getProperty("basedir", ""))
+            .resolve("../deploy/docker-compose.infra.yml")
+            .normalize();
+
     @Container
     @ServiceConnection(name = "redis")
-    static final GenericContainer<?> REDIS = new GenericContainer<>("redis:8.10.3").withExposedPorts(6379);
+    static final GenericContainer<?> REDIS = new GenericContainer<>(prodRedisImage()).withExposedPorts(6379);
+
+    static String prodRedisImage() {
+        try {
+            Matcher m = Pattern.compile("(?m)^\\s*image:\\s*(redis:\\S+)\\s*$").matcher(Files.readString(PROD_COMPOSE));
+            if (!m.find()) {
+                throw new IllegalStateException("no redis image line in " + PROD_COMPOSE.toAbsolutePath());
+            }
+            return m.group(1);
+        } catch (IOException e) {
+            throw new UncheckedIOException("cannot read " + PROD_COMPOSE.toAbsolutePath(), e);
+        }
+    }
 
     private static final String PAYLOAD = """
             {"observations": [{"date": "2024-01-01", "value": "3.7"}, {"date": "2024-02-01", "value": "3.9"}]}

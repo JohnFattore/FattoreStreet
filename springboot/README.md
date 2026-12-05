@@ -97,6 +97,8 @@ Before adding or changing any external data source:
 | `SEC_HTTP_MIN_INTERVAL_MS` | `250` | Minimum delay between SEC requests to reduce throttling |
 | `FRED_API_KEY` | (empty) | FRED API key for the public `POST /fred-data` economic data endpoint |
 | `FRED_CACHE_TTL` | `24h` | How long a FRED series stays cached in Redis (Spring `Duration`, e.g. `6h`) |
+| `FRED_HTTP_CONNECT_TIMEOUT` | `5s` | Connect timeout for each FRED API call (Spring `Duration`) |
+| `FRED_HTTP_READ_TIMEOUT` | `15s` | Read timeout for each FRED API call; a stalled FRED response fails the `/fred-data` request instead of hanging it |
 | `REDIS_URL` | `redis://localhost:6379` | Redis for the response cache, the same key and instance Django uses. Only server mode uses it, and an unreachable Redis only means uncached responses, so local runs and the Fargate jobs work without one |
 
 ### Run Locally
@@ -388,7 +390,7 @@ Already-summarized filings (by accession number) are skipped on re-runs.
 
 ### FRED Economic Data
 
-Public endpoint (no auth) returning FRED observation series, keyed by series id. Requires `FRED_API_KEY`. Each item may set `computeYoy: true` to request year-over-year percent change (`units=pc1`). Responses are cached in Redis for 24 hours (`FRED_CACHE_TTL`) per series/units combination, under keys `springboot::fred::<SERIES>|<computeYoy>`, so they survive restarts. An empty series is not cached. If Redis is unreachable (2s connect and command timeouts), requests go straight to FRED. Nothing is persisted in the database.
+Public endpoint (no auth) returning FRED observation series, keyed by series id. Requires `FRED_API_KEY`. Each item may set `computeYoy: true` to request year-over-year percent change (`units=pc1`). Responses are cached in Redis for 24 hours (`FRED_CACHE_TTL`) per series/units combination, under keys `springboot::fred::<SERIES>|<computeYoy>`, so they survive restarts. An empty series is not cached. If Redis is unreachable (2s connect and command timeouts), requests go straight to FRED. FRED calls themselves time out after 5s to connect and 15s to read (`FRED_HTTP_CONNECT_TIMEOUT`, `FRED_HTTP_READ_TIMEOUT`), and a timeout returns a 500. Nothing is persisted in the database.
 
 ```bash
 curl -X POST http://localhost:8080/fred-data \

@@ -1,5 +1,9 @@
 package com.fattorestreet.sec_api.economic;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.SocketTimeoutException;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -7,12 +11,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.client.ExpectedCount.once;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.queryParam;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -70,5 +78,25 @@ class FredServiceTest {
         fredService.getSeries("CPIAUCSL", true);
 
         server.verify();
+    }
+
+    @Test
+    void fredRequestFactory_readTimeoutFailsAStalledCallFast() throws Exception {
+        // Never accepted: the OS completes the TCP handshake from the backlog, so the connect
+        // succeeds and the read stalls with no response, like a hung upstream
+        try (ServerSocket stalled = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            RestClient client = RestClient.builder()
+                    .requestFactory(FredService.fredRequestFactory(Duration.ofSeconds(1), Duration.ofMillis(200)))
+                    .build();
+            String url = "http://127.0.0.1:" + stalled.getLocalPort() + "/";
+
+            long start = System.nanoTime();
+            ResourceAccessException ex = assertThrows(ResourceAccessException.class,
+                    () -> client.get().uri(url).retrieve().body(String.class));
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+
+            assertInstanceOf(SocketTimeoutException.class, ex.getCause());
+            assertTrue(elapsedMs < 3_000, "took " + elapsedMs + " ms; the read timeout did not apply");
+        }
     }
 }
