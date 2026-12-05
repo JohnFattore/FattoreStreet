@@ -127,6 +127,7 @@ Test classes mirror source under `src/test/java/.../sec_api/`.
 Per-language conventions live in `.claude/rules/` (single source of truth), scoped to their service via `paths:` frontmatter and auto-loaded when matching files are touched. Repo-wide behavior rules (auto-update tests/docs, data licensing) live there too, without frontmatter, and load every session. Key rules are also listed in the code-review checklist at `.claude/skills/code-review/SKILL.md`.
 
 Additional conventions:
+- Every new change goes in its own git worktree off a fresh `origin/main`; the main checkout stays on `main` and is never edited directly. Steps in `.claude/rules/worktree-per-pr.md`
 - No Hungarian notation
 - Python follows PEP 8; TypeScript strict mode is enabled
 - camelCase in frontend, snake_case in Django; RTK Query `transformResponse` converts between them
