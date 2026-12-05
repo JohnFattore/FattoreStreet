@@ -57,4 +57,4 @@ paths:
 
 - JPA + Hibernate with PostgreSQL
 - Use Spring Data repository interfaces; avoid raw SQL unless performance requires it
-- `WebService` in `client` uses `RestTemplate` for external HTTP calls to SEC APIs
+- `WebService` in `client` uses `RestClient` for external HTTP calls to SEC APIs (`RestTemplate` is deprecated for removal; tests bind `MockRestServiceServer` to the builder)
