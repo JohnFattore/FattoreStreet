@@ -9,7 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import com.fattorestreet.sec_api.config.CacheConfig;
@@ -22,7 +22,7 @@ public class FredService {
 
     private static final String OBSERVATIONS_URL = "https://api.stlouisfed.org/fred/series/observations";
 
-    private final RestTemplate restTemplate;
+    private final RestClient restClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final String apiKey;
 
@@ -31,11 +31,12 @@ public class FredService {
 
     @Autowired
     public FredService(@Value("${fred.api-key}") String apiKey) {
-        this(new RestTemplate(), apiKey);
+        this(RestClient.builder(), apiKey);
     }
 
-    FredService(RestTemplate restTemplate, String apiKey) {
-        this.restTemplate = restTemplate;
+    /** Takes the builder so tests can bind a {@code MockRestServiceServer} to it before it is built. */
+    FredService(RestClient.Builder restClientBuilder, String apiKey) {
+        this.restClient = restClientBuilder.build();
         this.apiKey = apiKey;
     }
 
@@ -56,7 +57,7 @@ public class FredService {
         if (computeYoy) {
             builder.queryParam("units", "pc1");
         }
-        String body = restTemplate.getForObject(builder.toUriString(), String.class);
+        String body = restClient.get().uri(builder.toUriString()).retrieve().body(String.class);
 
         return parseObservations(body);
     }
