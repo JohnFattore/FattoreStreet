@@ -18,6 +18,8 @@ import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,6 +79,33 @@ class EtfIdentityServiceTest {
         Listing savedUnknown = savedListings.stream().filter(l -> "ZZZZ".equals(l.getTicker())).findFirst().orElseThrow();
         assertEquals("UNRESOLVED", savedUnknown.getSecIdentityStatus());
         assertTrue(((List<?>) result.get("unresolvedTickersSample")).contains("ZZZZ"));
+    }
+
+    @Test
+    void enrichFundListingIdentities_alreadyResolved_staysResolvedAcrossRuns() {
+        Asset fundAsset = new Asset();
+        fundAsset.setIsFund(true);
+
+        Listing spy = new Listing();
+        spy.setTicker("SPY");
+        spy.setAsset(fundAsset);
+        spy.setSecSeriesId("S000001");
+        spy.setSecClassContractId("C000001");
+        spy.setSecIdentityStatus("RESOLVED");
+
+        when(listingRepository.findByAsset_IsFundTrue()).thenReturn(List.of(spy));
+        when(webService.fetchSecMutualFundTickers()).thenReturn("{}");
+
+        EtfIdentityService service = new EtfIdentityService(listingRepository, webService, new ObjectMapper());
+        Map<String, Object> first = service.enrichFundListingIdentities(false);
+        Map<String, Object> second = service.enrichFundListingIdentities(false);
+
+        assertEquals(1, first.get("skipped"));
+        assertEquals(1, second.get("skipped"));
+        assertEquals(0, second.get("unresolved"));
+        assertEquals("RESOLVED", spy.getSecIdentityStatus());
+        assertEquals("S000001", spy.getSecSeriesId());
+        verify(listingRepository, never()).save(any(Listing.class));
     }
 
     @Test

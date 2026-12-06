@@ -20,7 +20,6 @@ public class EtfIdentityService {
 
     private static final String STATUS_RESOLVED = "RESOLVED";
     private static final String STATUS_UNRESOLVED = "UNRESOLVED";
-    private static final String STATUS_SKIPPED = "SKIPPED";
 
     private final ListingRepository listingRepository;
     private final WebService webService;
@@ -56,8 +55,8 @@ public class EtfIdentityService {
                     && listing.getSecSeriesId() != null
                     && listing.getSecClassContractId() != null;
             if (alreadyResolved && !overwriteExisting) {
-                listing.setSecIdentityStatus(STATUS_SKIPPED);
-                listingRepository.save(listing);
+                // Leave the row as RESOLVED: writing a separate skip status here would fail this
+                // check on the next run and force a full re-resolve every other month.
                 skipped++;
                 continue;
             }
