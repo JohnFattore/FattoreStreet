@@ -434,6 +434,26 @@ class EquitySplitDetectorTest {
     }
 
     @Test
+    void storedForwardSplitWithoutItsBreakStillBlocksReverseReading() {
+        // The 2:1 split is stored (dated from share counts, say) but the scan doesn't return its
+        // break. The stored split alone must keep the filing from being read as 1:2, so a later
+        // persistent doubling of the price stays unconfirmed.
+        JsonNode root = ratioFacts("2|2022-10-27|acc-split");
+        CorporateAction stored = existingSplit(
+                LocalDate.of(2022, 7, 18), 0.5, 40.0, CorporateAction.EX_DATE_SOURCE_SHARE_FACT);
+        when(corporateActionRepository.findByTicker(TICKER)).thenReturn(List.of(stored));
+        when(corporateActionFilingDateService.fetchSplitEffectiveDates(CIK)).thenReturn(List.of());
+        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any(), any()))
+                .thenReturn(List.of(observedBreak(LocalDate.of(2022, 12, 5), 0.49, 0.5)));
+
+        SplitDetectionStats stats = detector.detectSplits(TICKER, CIK, root);
+
+        verify(corporateActionRepository, never()).save(any());
+        assertEquals(1, stats.priceOnlyUnconfirmed());
+        assertEquals(0, stats.created());
+    }
+
+    @Test
     void filingRatioFiledFarFromBreakIsIgnored() {
         // A 2:1 fact filed years earlier says nothing about this break; a 2.0x mid-size move
         // without a nearby filing candidate stays unconfirmed, as before.

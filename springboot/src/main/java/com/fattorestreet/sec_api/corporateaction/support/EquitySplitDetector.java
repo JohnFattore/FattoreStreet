@@ -63,7 +63,8 @@ public class EquitySplitDetector {
     /**
      * How far a price break may sit from a filing-reported ratio and still be that split. Wider
      * than the scan band because the stated ratio is known, and the split day's own market move
-     * (Tesla closed up 16% on its 2020 split day) is all that separates the two.
+     * (Tesla closed up 16% on its 2020 split day) is all that separates the two. The band is a
+     * judgement call, not a spec: a move landing exactly on its edge may match either way.
      */
     private static final double FILING_RATIO_TOLERANCE_LOG = Math.log(1.25);
     /** A ratio fact can be filed before the split (the 10-Q after it is announced) or after it. */
@@ -435,7 +436,7 @@ public class EquitySplitDetector {
             List<CorporateAction> existingSplits) {
         Map<LocalDate, FilingRatioMatch> assigned = new LinkedHashMap<>();
         for (FilingSplitRatio fact : filingRatios) {
-            double multiplier = orientFilingRatio(fact, priceBreaks);
+            double multiplier = orientFilingRatio(fact, priceBreaks, existingSplits);
             SplitPriceCorroborator.Corroboration best = null;
             double bestDistance = FILING_RATIO_TOLERANCE_LOG;
             for (SplitPriceCorroborator.Corroboration breakCandidate : priceBreaks) {
@@ -459,15 +460,28 @@ public class EquitySplitDetector {
     /**
      * Which way round to read a fact. Filers disagree on how to tag a reverse split (GE's 1:8 as
      * 0.125, others as 8), so a fact stated as a forward multiplier may be read as its reciprocal,
-     * but only when no break in its window matches it as stated. A real forward split shows its own
-     * break, which keeps a 2:1 filing from turning a later doubling of the price into a 1:2 reverse
-     * split. A fact already stated as a reverse multiplier is never flipped.
+     * but only when nothing in its window confirms it as stated: neither a matching break nor an
+     * already-stored split of that size. A real forward split shows its own break or is already
+     * stored, which keeps a 2:1 filing from turning a later doubling of the price into a 1:2
+     * reverse split even when the scan misses the split's own break (a gap in the price data, or a
+     * date that came from share counts). A fact already stated as a reverse multiplier is never
+     * flipped.
      */
     private static double orientFilingRatio(
-            FilingSplitRatio fact, List<SplitPriceCorroborator.Corroboration> priceBreaks) {
+            FilingSplitRatio fact,
+            List<SplitPriceCorroborator.Corroboration> priceBreaks,
+            List<CorporateAction> existingSplits) {
         double stated = fact.multiplier();
         if (stated < 1.0) {
             return stated;
+        }
+        for (CorporateAction action : existingSplits) {
+            if (action.getRatio() != null
+                    && action.getEffectiveDate() != null
+                    && Math.abs(action.getRatio() * stated - 1.0) < RECONCILE_RATIO_TOLERANCE
+                    && inFilingWindow(fact, action.getEffectiveDate())) {
+                return stated;
+            }
         }
         for (SplitPriceCorroborator.Corroboration breakCandidate : priceBreaks) {
             if (inFilingWindow(fact, breakCandidate.breakDate())
