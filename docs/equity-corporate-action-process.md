@@ -94,6 +94,11 @@ Returns a large JSON blob with all XBRL-reported financial facts: shares outstan
 - Navigates `root.facts.dei.EntityCommonStockSharesOutstanding.units.shares`
 - Filters to relevant SEC forms: 10-K, 10-Q, 8-K, 6-K, 20-F, 40-F
 - Extracts valid `(date, shareCount)` pairs
+- A multi-class filer (Alphabet) reports cover-page shares only per class, which companyfacts drops, so it has no series here. That disables only the share-jump pass below; the price scan still runs.
+
+**Parse the filing-stated split ratios:**
+- Navigates `root.facts.us-gaap.StockholdersEquityNoteStockSplitConversionRatio1` (and the older `...ConversionRatio`), unit `pure`, same form filter
+- Each fact is new shares per old (20 for 20:1, 0.125 for 1:8) with its filed date and accession. Filers disagree on which way round to tag a reverse split, so matching tries both orientations and the direction of the price move decides
 
 **Detect ratio changes:**
 - Compares consecutive share entries chronologically
@@ -117,8 +122,9 @@ Returns a large JSON blob with all XBRL-reported financial facts: shares outstan
   - `effectiveDate`, `exDateSource`, `confidenceScore` from the resolution above
 
 **Price-first detection of missed splits:**
-- After the XBRL pass, `scanForSplitLikeBreaks()` finds overnight moves that snap (±10%) to a plausible multiplier ({2,3,4,5,7,10,20,50} and reciprocals) and whose surrounding 5-day median levels confirm the move persisted (kills one-day glitches and V-shaped crashes).
-- Breaks already explained by a persisted split (±7 days) are skipped. Unexplained breaks persist as `sourceType = SEC_PRICE_CORROBORATED` when a SEC filing split-date candidate lies within ±14 days (confidence 90), or on price evidence alone for multipliers ≥5x / ≤0.2x (confidence 60). Mid-size breaks without filing support only increment the `priceOnlyUnconfirmed` diagnostic.
+- After the XBRL pass, `scanForSplitLikeBreaks()` finds overnight moves that snap (±10%) to a plausible multiplier ({2,3,4,5,7,10,20,50} and reciprocals, plus every filing-stated ratio and its reciprocal, so an uncommon ratio like GE's 1:8 is still found) and whose surrounding 5-day median levels confirm the move persisted (kills one-day glitches and V-shaped crashes).
+- **Filing ratio wins.** A break within ±25% of a filing-stated ratio filed between 270 days before and 400 days after it takes that ratio: the filing says how big the split was, the price says when. A new one persists as `sourceType = SEC_EQUITY_XBRL`, `exDateSource = PRICE_BREAK`, confidence 100, with the filing's accession. An existing `SEC_EQUITY_XBRL` or `SEC_PRICE_CORROBORATED` split at that break with a different ratio is corrected in place (Tesla's 2020 5:1 had been snapped to 4:1 because the stock closed up ~16% on split day); `MANUAL` rows are never touched. The ticker's adjusted prices are recomputed in full on the same run.
+- Breaks already explained by a persisted split (±7 days) are otherwise skipped. Unexplained breaks with no filing ratio persist as `sourceType = SEC_PRICE_CORROBORATED` when a SEC filing split-date candidate lies within ±14 days (confidence 90), or on price evidence alone for multipliers ≥5x / ≤0.2x (confidence 60). Mid-size breaks without filing support only increment the `priceOnlyUnconfirmed` diagnostic.
 - This makes the nightly >25% overnight-jump re-detection hook effective on split day itself, instead of waiting weeks for the next 10-Q share count.
 
 ### Step 4: Dividend Detection - Parse Facts (EquityDividendFactParser)
@@ -265,4 +271,5 @@ Returns a summary map with diagnostics from both split and dividend detection.
 | Price-break tolerance | ±15% (≥2x), ±6% (extended) | Corroborating an XBRL split multiplier |
 | Price-scan tolerance | ±10% + 5-day median persistence | Detecting unexplained split-like breaks |
 | Sole-source multiplier | ≥5x (or ≤0.2x) | Price-only split persisted without filing proof |
+| Filing-ratio match | ±25%, filed -270..+400 days of the break | A price break takes the filing-stated split ratio |
 | Reconcile window | ±90 days, ratio ±1% | Re-dating an existing split instead of inserting |

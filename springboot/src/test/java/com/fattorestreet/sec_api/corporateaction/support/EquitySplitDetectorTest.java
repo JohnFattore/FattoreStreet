@@ -241,7 +241,7 @@ class EquitySplitDetectorTest {
     }
 
     @Test
-    void missingSharesFactsReturnsZeroStats() {
+    void missingSharesFactsWithNoPriceBreaksCreatesNothing() {
         JsonNode root = objectMapper.readTree("{\"facts\": {}}");
 
         SplitDetectionStats stats = detector.detectSplits(TICKER, CIK, root);
@@ -249,6 +249,143 @@ class EquitySplitDetectorTest {
         assertEquals(0, stats.sharesFactsParsed());
         assertEquals(0, stats.created());
         verifyNoInteractions(corporateActionFilingDateService);
+    }
+
+    /** companyfacts holding only split-ratio facts; each entry is "val|filed|accn". */
+    private JsonNode ratioFacts(String... entries) {
+        List<String> rows = new java.util.ArrayList<>();
+        for (String entry : entries) {
+            String[] p = entry.split("\\|", -1);
+            rows.add("{\"val\": %s, \"filed\": \"%s\", \"accn\": \"%s\", \"form\": \"10-Q\"}"
+                    .formatted(p[0], p[1], p[2]));
+        }
+        return objectMapper.readTree("""
+                {"facts": {"us-gaap": {"StockholdersEquityNoteStockSplitConversionRatio1":
+                  {"units": {"pure": [%s]}}}}}
+                """.formatted(String.join(", ", rows)));
+    }
+
+    private static SplitPriceCorroborator.Corroboration observedBreak(
+            LocalDate breakDate, double observed, double snapped) {
+        return new SplitPriceCorroborator.Corroboration(
+                breakDate, observed, snapped, Math.abs(Math.log(observed / snapped)));
+    }
+
+    @Test
+    void multiClassFilerWithoutShareFactsStillGetsPriceScanSplit() {
+        // Alphabet reports cover-page shares only per class, so companyfacts has no dei share
+        // series. Its 20:1 split (2022-07-18) must still be found from the price break.
+        JsonNode root = ratioFacts("20|2022-04-27|acc-goog");
+        LocalDate breakDate = LocalDate.of(2022, 7, 18);
+        when(corporateActionFilingDateService.fetchSplitEffectiveDates(CIK)).thenReturn(List.of());
+        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any(), any()))
+                .thenReturn(List.of(observedBreak(breakDate, 2235.34 / 109.06, 20.0)));
+
+        SplitDetectionStats stats = detector.detectSplits(TICKER, CIK, root);
+
+        ArgumentCaptor<CorporateAction> captor = ArgumentCaptor.forClass(CorporateAction.class);
+        verify(corporateActionRepository).save(captor.capture());
+        CorporateAction saved = captor.getValue();
+        assertEquals(breakDate, saved.getEffectiveDate());
+        assertEquals(0.05, saved.getRatio(), 1e-9);
+        assertEquals(CorporateAction.SourceType.SEC_EQUITY_XBRL, saved.getSourceType());
+        assertEquals(CorporateAction.EX_DATE_SOURCE_PRICE_BREAK, saved.getExDateSource());
+        assertEquals("acc-goog", saved.getAccessionNumber());
+        assertEquals(0, stats.sharesFactsParsed());
+        assertEquals(1, stats.created());
+    }
+
+    @Test
+    void filingRatioOverridesNearestStandardRatio() {
+        // Tesla's 5:1 split (2020-08-31) closed up ~16% on the day, so the raw move (4.31x)
+        // snaps to 4. The filing's stated ratio of 5 has to win.
+        JsonNode root = ratioFacts("5|2020-10-26|acc-tsla");
+        LocalDate breakDate = LocalDate.of(2020, 8, 31);
+        when(corporateActionFilingDateService.fetchSplitEffectiveDates(CIK)).thenReturn(List.of());
+        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any(), any()))
+                .thenReturn(List.of(observedBreak(breakDate, 2215.57 / 514.45, 4.0)));
+
+        detector.detectSplits(TICKER, CIK, root);
+
+        ArgumentCaptor<CorporateAction> captor = ArgumentCaptor.forClass(CorporateAction.class);
+        verify(corporateActionRepository).save(captor.capture());
+        assertEquals(0.2, captor.getValue().getRatio(), 1e-9);
+    }
+
+    @Test
+    void correctsStoredPriceSnappedRatioFromFiling() {
+        JsonNode root = ratioFacts("5|2020-10-26|acc-tsla");
+        LocalDate breakDate = LocalDate.of(2020, 8, 31);
+        CorporateAction existing = existingSplit(breakDate, 0.25, 90.0, CorporateAction.EX_DATE_SOURCE_PRICE_BREAK);
+        existing.setSourceType(CorporateAction.SourceType.SEC_PRICE_CORROBORATED);
+        when(corporateActionRepository.findByTicker(TICKER)).thenReturn(List.of(existing));
+        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any(), any()))
+                .thenReturn(List.of(observedBreak(breakDate, 2215.57 / 514.45, 4.0)));
+
+        SplitDetectionStats stats = detector.detectSplits(TICKER, CIK, root);
+
+        verify(corporateActionRepository).save(existing);
+        assertEquals(0.2, existing.getRatio(), 1e-9);
+        assertEquals(breakDate, existing.getEffectiveDate());
+        assertEquals(CorporateAction.SourceType.SEC_EQUITY_XBRL, existing.getSourceType());
+        assertEquals("acc-tsla", existing.getAccessionNumber());
+        assertEquals(0, stats.created());
+    }
+
+    @Test
+    void neverCorrectsManualSplitRatio() {
+        JsonNode root = ratioFacts("5|2020-10-26|acc-tsla");
+        LocalDate breakDate = LocalDate.of(2020, 8, 31);
+        CorporateAction existing = existingSplit(breakDate, 0.25, 100.0, CorporateAction.EX_DATE_SOURCE_PRICE_BREAK);
+        existing.setSourceType(CorporateAction.SourceType.MANUAL);
+        when(corporateActionRepository.findByTicker(TICKER)).thenReturn(List.of(existing));
+        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any(), any()))
+                .thenReturn(List.of(observedBreak(breakDate, 2215.57 / 514.45, 4.0)));
+
+        detector.detectSplits(TICKER, CIK, root);
+
+        verify(corporateActionRepository, never()).save(any());
+        assertEquals(0.25, existing.getRatio());
+    }
+
+    @Test
+    void reverseSplitMatchesWhicheverWayTheFilingTagsIt() {
+        // GE tagged its 1:8 reverse split as 0.125; other filers tag the same thing as 8.
+        // Both scan multipliers are offered, and the price direction picks the orientation.
+        LocalDate breakDate = LocalDate.of(2021, 8, 2);
+        for (String tagged : List.of("0.125", "8")) {
+            reset(corporateActionRepository, splitPriceCorroborator, corporateActionFilingDateService);
+            when(splitPriceCorroborator.load(anyString())).thenReturn(EMPTY_SERIES);
+            when(corporateActionFilingDateService.fetchSplitEffectiveDates(CIK)).thenReturn(List.of());
+            when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any(), any()))
+                    .thenReturn(List.of(observedBreak(breakDate, 12.955 / 100.575, 0.125)));
+
+            detector.detectSplits(TICKER, CIK, ratioFacts(tagged + "|2021-10-29|acc-ge"));
+
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<java.util.Collection<Double>> multipliers =
+                    ArgumentCaptor.forClass(java.util.Collection.class);
+            verify(splitPriceCorroborator).scanForSplitLikeBreaks(any(), any(), multipliers.capture());
+            assertTrue(multipliers.getValue().containsAll(List.of(0.125, 8.0)));
+            ArgumentCaptor<CorporateAction> captor = ArgumentCaptor.forClass(CorporateAction.class);
+            verify(corporateActionRepository).save(captor.capture());
+            assertEquals(8.0, captor.getValue().getRatio(), 1e-9, "tagged as " + tagged);
+        }
+    }
+
+    @Test
+    void filingRatioFiledFarFromBreakIsIgnored() {
+        // A 2:1 fact filed years earlier says nothing about this break; a 2.0x mid-size move
+        // without a nearby filing candidate stays unconfirmed, as before.
+        JsonNode root = ratioFacts("2|2016-02-11|acc-old");
+        when(corporateActionFilingDateService.fetchSplitEffectiveDates(CIK)).thenReturn(List.of());
+        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any(), any()))
+                .thenReturn(List.of(observedBreak(LocalDate.of(2022, 7, 18), 2.02, 2.0)));
+
+        SplitDetectionStats stats = detector.detectSplits(TICKER, CIK, root);
+
+        verify(corporateActionRepository, never()).save(any());
+        assertEquals(1, stats.priceOnlyUnconfirmed());
     }
 
     @Test
@@ -366,7 +503,7 @@ class EquitySplitDetectorTest {
         SplitDateCandidate candidate = new SplitDateCandidate(
                 LocalDate.of(2020, 5, 4), LocalDate.of(2020, 4, 20), "acc-3", 85);
         when(corporateActionFilingDateService.fetchSplitEffectiveDates(CIK)).thenReturn(List.of(candidate));
-        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any()))
+        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any(), any()))
                 .thenReturn(List.of(corroboration(LocalDate.of(2020, 5, 4), 2.0)));
 
         SplitDetectionStats stats = detector.detectSplits(TICKER, CIK, root);
@@ -389,7 +526,7 @@ class EquitySplitDetectorTest {
                 sharesEntry("2020-03-31", 100_000_000L, "10-Q"),
                 sharesEntry("2020-06-30", 100_000_000L, "10-Q")));
         when(corporateActionFilingDateService.fetchSplitEffectiveDates(CIK)).thenReturn(List.of());
-        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any()))
+        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any(), any()))
                 .thenReturn(List.of(corroboration(LocalDate.of(2020, 5, 4), 2.0)));
 
         SplitDetectionStats stats = detector.detectSplits(TICKER, CIK, root);
@@ -405,7 +542,7 @@ class EquitySplitDetectorTest {
                 sharesEntry("2020-03-31", 100_000_000L, "10-Q"),
                 sharesEntry("2020-06-30", 100_000_000L, "10-Q")));
         when(corporateActionFilingDateService.fetchSplitEffectiveDates(CIK)).thenReturn(List.of());
-        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any()))
+        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any(), any()))
                 .thenReturn(List.of(corroboration(LocalDate.of(2020, 5, 4), 10.0)));
 
         SplitDetectionStats stats = detector.detectSplits(TICKER, CIK, root);
@@ -425,7 +562,7 @@ class EquitySplitDetectorTest {
         CorporateAction existing = existingSplit(
                 LocalDate.of(2020, 5, 1), 0.5, 100.0, CorporateAction.EX_DATE_SOURCE_PRICE_BREAK);
         when(corporateActionRepository.findByTicker(TICKER)).thenReturn(List.of(existing));
-        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any()))
+        when(splitPriceCorroborator.scanForSplitLikeBreaks(any(), any(), any()))
                 .thenReturn(List.of(corroboration(LocalDate.of(2020, 5, 4), 2.0)));
 
         SplitDetectionStats stats = detector.detectSplits(TICKER, CIK, root);
