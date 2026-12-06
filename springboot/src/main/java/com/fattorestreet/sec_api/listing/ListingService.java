@@ -1,5 +1,7 @@
 package com.fattorestreet.sec_api.listing;
 
+import java.util.function.Consumer;
+
 import org.springframework.stereotype.Service;
 
 import com.fattorestreet.sec_api.model.Listing;
@@ -20,22 +22,27 @@ public class ListingService {
     }
 
     public Listing createOrUpdateListing(Listing listing) {
-        // Asset asset = assetRepository.findByCik(cik)
-        // .orElseThrow(() -> new RuntimeException("Asset not found with CIK: " + cik));
         return listingRepository.findByTicker(listing.getTicker())
                 .map(existing -> {
                     existing.setTitle(listing.getTitle());
                     existing.setAsset(listing.getAsset());
-                    existing.setSecSeriesId(listing.getSecSeriesId());
-                    existing.setSecClassContractId(listing.getSecClassContractId());
-                    existing.setSecClassTicker(listing.getSecClassTicker());
-                    existing.setSecSeriesName(listing.getSecSeriesName());
-                    existing.setSecClassName(listing.getSecClassName());
-                    existing.setSecIdentityStatus(listing.getSecIdentityStatus());
+                    // The SEC ticker load sends no fund identity; EtfIdentityService fills it in later.
+                    // Copy only the identity fields the caller actually set, so an identity-less update
+                    // keeps what enrichment already resolved instead of nulling it.
+                    copyIfPresent(listing.getSecSeriesId(), existing::setSecSeriesId);
+                    copyIfPresent(listing.getSecClassContractId(), existing::setSecClassContractId);
+                    copyIfPresent(listing.getSecClassTicker(), existing::setSecClassTicker);
+                    copyIfPresent(listing.getSecSeriesName(), existing::setSecSeriesName);
+                    copyIfPresent(listing.getSecClassName(), existing::setSecClassName);
+                    copyIfPresent(listing.getSecIdentityStatus(), existing::setSecIdentityStatus);
                     return listingRepository.save(existing);
                 })
-                .orElseGet(() -> {
-                    return listingRepository.save(listing);
-                });
+                .orElseGet(() -> listingRepository.save(listing));
+    }
+
+    private static void copyIfPresent(String value, Consumer<String> setter) {
+        if (value != null) {
+            setter.accept(value);
+        }
     }
 }
