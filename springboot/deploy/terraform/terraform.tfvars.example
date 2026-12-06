@@ -53,7 +53,6 @@ validate_prices_max_tickers         = 0 # 0 = no cap; set small in a run-task ov
 # whose 1st falls on a Sunday.
 asset_load_schedule_expression = "cron(0 22 1 * ? *)"
 asset_load_schedule_enabled    = true
-asset_load_overwrite_existing  = false # true re-resolves already-resolved ETF identities
 
 # Email alerted when a scheduled task exits non-zero or fails to start, and the
 # destination for the weekly validation report (confirm both SNS subscriptions

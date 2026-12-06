@@ -301,7 +301,7 @@ through `aws ecs run-task` with a container environment override -- the runbook 
 
 | Retired route | Replacement |
 |---------------|-------------|
-| `GET /admin/asset-load` | `asset-load`, monthly. Loads the SEC ticker universe (`company_tickers.json` + `company_tickers_mf.json`) into `Asset`/`Listing`, then enriches ETF series/class identity. `ASSET_LOAD_OVERWRITE_EXISTING=true` re-resolves already-resolved identities. |
+| `GET /admin/asset-load` | `asset-load`, monthly. Loads the SEC ticker universe (`company_tickers.json` + `company_tickers_mf.json`) into `Asset`/`Listing`, then enriches ETF series/class identity. Every run re-checks each fund's identity against SEC and saves only the ones that changed. |
 | `GET /admin/sync-frames` | `fundamentals-load`, daily. Syncs XBRL frames into `Quarter` rows over a recent year window (`FUNDAMENTALS_LOAD_YEARS_BACK`); set `FUNDAMENTALS_LOAD_START_YEAR=2009` for a full-history backfill. |
 | `GET /admin/load-hist` | `hist-load`, daily. Downloads IEX HIST TOPS PCAPs and inserts raw OHLCV. `HIST_LOAD_DAYS` sets the window. |
 | `GET /admin/adjust-prices` | `hist-load`'s adjustment phase, which runs after every price load (`HIST_LOAD_ADJUST_ENABLED`). No separate job: it already recomputes the full adjusted series for every ticker it touches. See "Corporate-action detection and price adjustment" below. |

@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 import org.springframework.stereotype.Service;
 
@@ -20,7 +21,6 @@ public class EtfIdentityService {
 
     private static final String STATUS_RESOLVED = "RESOLVED";
     private static final String STATUS_UNRESOLVED = "UNRESOLVED";
-    private static final String STATUS_SKIPPED = "SKIPPED";
 
     private final ListingRepository listingRepository;
     private final WebService webService;
@@ -34,65 +34,103 @@ public class EtfIdentityService {
         this.objectMapper = objectMapper;
     }
 
-    public Map<String, Object> enrichFundListingIdentities(boolean overwriteExisting) {
+    /**
+     * Reconciles every fund listing's SEC series/class identity with SEC's current mutual fund
+     * ticker index ({@code company_tickers_mf.json}). Each run compares and writes only listings
+     * whose identity changed: a ticker found in the index gets that index's identity and status
+     * {@code RESOLVED}; a ticker missing from it is marked {@code UNRESOLVED} but keeps its stored
+     * IDs, so a partial or flaky fetch never wipes an identity the ETF corporate-action matchers
+     * depend on. No code path clears a stored ID once set (nor does
+     * {@link ListingService#createOrUpdateListing}); a liquidated fund keeps its last IDs with status
+     * {@code UNRESOLVED}.
+     *
+     * @throws IllegalStateException if the index parses to no rows while fund listings exist, so
+     *     an SEC outage or a changed payload fails the run instead of marking every fund unresolved
+     */
+    public Map<String, Object> enrichFundListingIdentities() {
         List<Listing> fundListings = listingRepository.findByAsset_IsFundTrue();
         String rawJson = webService.fetchSecMutualFundTickers();
         Map<String, EtfIdentity> identityByTicker = parseIdentityMap(rawJson);
+        if (identityByTicker.isEmpty() && !fundListings.isEmpty()) {
+            throw new IllegalStateException("SEC mutual fund ticker index returned no rows; leaving all "
+                    + fundListings.size() + " fund identities unchanged");
+        }
 
         int updated = 0;
+        int unchanged = 0;
         int resolved = 0;
         int unresolved = 0;
-        int skipped = 0;
+        int blankTicker = 0;
         List<String> unresolvedTickers = new ArrayList<>();
 
         for (Listing listing : fundListings) {
             String ticker = listing.getTicker();
             if (ticker == null || ticker.isBlank()) {
-                skipped++;
-                continue;
-            }
-
-            boolean alreadyResolved = STATUS_RESOLVED.equalsIgnoreCase(listing.getSecIdentityStatus())
-                    && listing.getSecSeriesId() != null
-                    && listing.getSecClassContractId() != null;
-            if (alreadyResolved && !overwriteExisting) {
-                listing.setSecIdentityStatus(STATUS_SKIPPED);
-                listingRepository.save(listing);
-                skipped++;
+                blankTicker++;
                 continue;
             }
 
             EtfIdentity identity = identityByTicker.get(ticker.toUpperCase(Locale.US));
             if (identity == null) {
-                listing.setSecIdentityStatus(STATUS_UNRESOLVED);
-                listingRepository.save(listing);
                 unresolved++;
                 if (unresolvedTickers.size() < 100) {
                     unresolvedTickers.add(ticker);
                 }
-                continue;
+            } else {
+                resolved++;
             }
 
-            listing.setSecSeriesId(identity.seriesId());
-            listing.setSecClassContractId(identity.classContractId());
-            listing.setSecClassTicker(identity.classTicker());
-            listing.setSecSeriesName(identity.seriesName());
-            listing.setSecClassName(identity.className());
-            listing.setSecIdentityStatus(STATUS_RESOLVED);
-            listingRepository.save(listing);
-            updated++;
-            resolved++;
+            if (applyIdentity(listing, identity)) {
+                listingRepository.save(listing);
+                updated++;
+            } else {
+                unchanged++;
+            }
         }
 
         return Map.of(
                 "fundListingsTotal", fundListings.size(),
                 "secMfTickerRows", identityByTicker.size(),
                 "updated", updated,
+                "unchanged", unchanged,
                 "resolved", resolved,
                 "unresolved", unresolved,
-                "skipped", skipped,
+                "blankTicker", blankTicker,
                 "unresolvedTickersSample", unresolvedTickers
         );
+    }
+
+    /**
+     * Sets the listing's identity to {@code identity}. When {@code identity} is null the ticker was
+     * missing from this fetch, so only the status flips to {@code UNRESOLVED} and the stored IDs
+     * are kept: one missing row is not evidence the fund's identity is gone.
+     *
+     * @return whether any field changed, i.e. whether the listing needs saving
+     */
+    private static boolean applyIdentity(Listing listing, EtfIdentity identity) {
+        if (identity == null) {
+            if (STATUS_UNRESOLVED.equals(listing.getSecIdentityStatus())) {
+                return false;
+            }
+            listing.setSecIdentityStatus(STATUS_UNRESOLVED);
+            return true;
+        }
+
+        boolean changed = !Objects.equals(listing.getSecSeriesId(), identity.seriesId())
+                || !Objects.equals(listing.getSecClassContractId(), identity.classContractId())
+                || !Objects.equals(listing.getSecClassTicker(), identity.classTicker())
+                || !Objects.equals(listing.getSecSeriesName(), identity.seriesName())
+                || !Objects.equals(listing.getSecClassName(), identity.className())
+                || !STATUS_RESOLVED.equals(listing.getSecIdentityStatus());
+        if (changed) {
+            listing.setSecSeriesId(identity.seriesId());
+            listing.setSecClassContractId(identity.classContractId());
+            listing.setSecClassTicker(identity.classTicker());
+            listing.setSecSeriesName(identity.seriesName());
+            listing.setSecClassName(identity.className());
+            listing.setSecIdentityStatus(STATUS_RESOLVED);
+        }
+        return changed;
     }
 
     private Map<String, EtfIdentity> parseIdentityMap(String rawJson) {
