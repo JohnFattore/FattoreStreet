@@ -38,12 +38,12 @@ public class EtfIdentityService {
      * Reconciles every fund listing's SEC series/class identity with SEC's current mutual fund
      * ticker index ({@code company_tickers_mf.json}). Each run compares and writes only listings
      * whose identity changed: a ticker found in the index gets that index's identity and status
-     * {@code RESOLVED}; a ticker missing from it has its identity cleared and status
-     * {@code UNRESOLVED}, because the ETF corporate-action matchers read the ID fields directly
-     * and would otherwise keep matching filings against a fund that no longer trades under it.
+     * {@code RESOLVED}; a ticker missing from it is marked {@code UNRESOLVED} but keeps its stored
+     * IDs, so a partial or flaky fetch never wipes an identity the ETF corporate-action matchers
+     * depend on.
      *
      * @throws IllegalStateException if the index parses to no rows while fund listings exist, so
-     *     an SEC outage or a changed payload fails the run instead of clearing every fund
+     *     an SEC outage or a changed payload fails the run instead of marking every fund unresolved
      */
     public Map<String, Object> enrichFundListingIdentities() {
         List<Listing> fundListings = listingRepository.findByAsset_IsFundTrue();
@@ -99,31 +99,34 @@ public class EtfIdentityService {
     }
 
     /**
-     * Sets the listing's identity to {@code identity}, or clears it when {@code identity} is null.
+     * Sets the listing's identity to {@code identity}. When {@code identity} is null the ticker was
+     * missing from this fetch, so only the status flips to {@code UNRESOLVED} and the stored IDs
+     * are kept: one missing row is not evidence the fund's identity is gone.
      *
      * @return whether any field changed, i.e. whether the listing needs saving
      */
     private static boolean applyIdentity(Listing listing, EtfIdentity identity) {
-        String seriesId = identity == null ? null : identity.seriesId();
-        String classContractId = identity == null ? null : identity.classContractId();
-        String classTicker = identity == null ? null : identity.classTicker();
-        String seriesName = identity == null ? null : identity.seriesName();
-        String className = identity == null ? null : identity.className();
-        String status = identity == null ? STATUS_UNRESOLVED : STATUS_RESOLVED;
+        if (identity == null) {
+            if (STATUS_UNRESOLVED.equals(listing.getSecIdentityStatus())) {
+                return false;
+            }
+            listing.setSecIdentityStatus(STATUS_UNRESOLVED);
+            return true;
+        }
 
-        boolean changed = !Objects.equals(listing.getSecSeriesId(), seriesId)
-                || !Objects.equals(listing.getSecClassContractId(), classContractId)
-                || !Objects.equals(listing.getSecClassTicker(), classTicker)
-                || !Objects.equals(listing.getSecSeriesName(), seriesName)
-                || !Objects.equals(listing.getSecClassName(), className)
-                || !status.equals(listing.getSecIdentityStatus());
+        boolean changed = !Objects.equals(listing.getSecSeriesId(), identity.seriesId())
+                || !Objects.equals(listing.getSecClassContractId(), identity.classContractId())
+                || !Objects.equals(listing.getSecClassTicker(), identity.classTicker())
+                || !Objects.equals(listing.getSecSeriesName(), identity.seriesName())
+                || !Objects.equals(listing.getSecClassName(), identity.className())
+                || !STATUS_RESOLVED.equals(listing.getSecIdentityStatus());
         if (changed) {
-            listing.setSecSeriesId(seriesId);
-            listing.setSecClassContractId(classContractId);
-            listing.setSecClassTicker(classTicker);
-            listing.setSecSeriesName(seriesName);
-            listing.setSecClassName(className);
-            listing.setSecIdentityStatus(status);
+            listing.setSecSeriesId(identity.seriesId());
+            listing.setSecClassContractId(identity.classContractId());
+            listing.setSecClassTicker(identity.classTicker());
+            listing.setSecSeriesName(identity.seriesName());
+            listing.setSecClassName(identity.className());
+            listing.setSecIdentityStatus(STATUS_RESOLVED);
         }
         return changed;
     }

@@ -17,7 +17,6 @@ import com.fattorestreet.sec_api.repository.ListingRepository;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -144,7 +143,7 @@ class EtfIdentityServiceTest {
     }
 
     @Test
-    void enrichFundListingIdentities_tickerDroppedFromIndex_clearsIdentity() {
+    void enrichFundListingIdentities_tickerDroppedFromIndex_keepsIdsAndMarksUnresolved() {
         Listing gone = fundListing("GONE");
         gone.setSecSeriesId("S000777");
         gone.setSecClassContractId("C000777");
@@ -156,17 +155,22 @@ class EtfIdentityServiceTest {
         when(webService.fetchSecMutualFundTickers()).thenReturn(SPY_INDEX);
 
         EtfIdentityService service = new EtfIdentityService(listingRepository, webService, new ObjectMapper());
-        Map<String, Object> result = service.enrichFundListingIdentities();
+        Map<String, Object> first = service.enrichFundListingIdentities();
+        Map<String, Object> second = service.enrichFundListingIdentities();
 
-        assertEquals(1, result.get("unresolved"));
-        assertEquals(1, result.get("updated"));
+        assertEquals(1, first.get("unresolved"));
+        assertEquals(1, first.get("updated"));
         assertEquals("UNRESOLVED", gone.getSecIdentityStatus());
-        assertNull(gone.getSecSeriesId());
-        assertNull(gone.getSecClassContractId());
-        assertNull(gone.getSecClassTicker());
-        assertNull(gone.getSecSeriesName());
-        assertNull(gone.getSecClassName());
-        verify(listingRepository).save(gone);
+        // One missing fetch is not evidence the identity is gone: the stored IDs survive.
+        assertEquals("S000777", gone.getSecSeriesId());
+        assertEquals("C000777", gone.getSecClassContractId());
+        assertEquals("GONE", gone.getSecClassTicker());
+        assertEquals("Liquidated Fund", gone.getSecSeriesName());
+        assertEquals("ETF Shares", gone.getSecClassName());
+        // Already UNRESOLVED on the second run, so nothing is written again.
+        assertEquals(0, second.get("updated"));
+        assertEquals(1, second.get("unchanged"));
+        verify(listingRepository, times(1)).save(gone);
     }
 
     @Test

@@ -355,9 +355,9 @@ APP_RUN_MODE=asset-load mvn spring-boot:run
 ```
 
 Every run reconciles each fund listing's series/class identity against SEC's current fund ticker
-index and saves only the listings whose identity changed. A ticker missing from the index has its
-identity cleared and is marked `UNRESOLVED`. If the index comes back empty, enrichment fails
-without touching any fund.
+index and saves only the listings whose identity changed. A ticker missing from the index is marked
+`UNRESOLVED` but keeps its stored series/class IDs, so one bad fetch never wipes an identity. If
+the index comes back empty, enrichment fails without touching any fund.
 
 The runner exits `1` if it persisted zero tickers — the signature of a missing `SEC_CONTACT_EMAIL`,
 which earns a 403 "Undeclared Automated Tool" on every request and would otherwise look like a
