@@ -11,7 +11,7 @@ A Spring Boot 3.4 microservice providing SEC EDGAR financial data for all public
 - Calculates financial ratios (net margin, gross margin, ROA, debt-to-assets)
 - Ticker/CIK mapping from SEC ticker endpoints (including SEC mutual fund ticker index for ETF/fund coverage)
 - Downloads and parses IEX HIST TOPS pcap/pcapng files into daily OHLCV prices (built-in binary parser, no external dependencies)
-- Detects stock splits and dividends from SEC EDGAR `EntityCommonStockSharesOutstanding` and `CommonStockDividendsPerShareDeclared`
+- Detects stock splits and dividends from SEC EDGAR `EntityCommonStockSharesOutstanding`, `StockholdersEquityNoteStockSplitConversionRatio1` and `CommonStockDividendsPerShareDeclared`
 - Normalizes SEC dividend facts into quarterly payouts (handles cumulative YTD reporting and fiscal-Q4 edge cases)
 - Derives dividend ex-dates from SEC 8-K record-date disclosures and settlement-regime logic (T+3 before 2017-09-05, T+2 through 2024-05-27, T+1 after)
 - Applies cumulative backward price adjustment factors for split/dividend-adjusted OHLCV (decoupled from IEX load — runs as a separate process)
