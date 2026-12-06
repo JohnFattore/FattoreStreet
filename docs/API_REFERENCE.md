@@ -52,10 +52,10 @@ Social feature for reviewing and sharing restaurant experiences.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/restaurants/api/restaurant-list/` | List restaurants filtered by `state` and `city`. Public and read-only. |
-| `GET` | `/restaurants/api/review-list/` | List all reviews. |
-| `POST` | `/restaurants/api/review-create/` | Submit a new review. |
-| `GET` | `/restaurants/api/review/<id>/` | View a specific review. |
-| `PUT` | `/restaurants/api/review-update/<id>/` | Edit an existing review. |
+| `GET` | `/restaurants/api/review-list/` | List the logged-in user's own reviews. |
+| `POST` | `/restaurants/api/review-create/` | Submit a new review. Body: `restaurant`, `rating`, `comment`; the owner is the logged-in user (`user` is read-only). One review per restaurant per user. |
+| `GET`, `DELETE` | `/restaurants/api/review/<id>/` | View or delete one of your own reviews. |
+| `PUT`, `PATCH` | `/restaurants/api/review-update/<id>/` | Edit one of your own reviews. The owner can't be changed. |
 | `GET` | `/restaurants/api/restaurant-recommend/` | Get recommendations based on user history. |
 
 ## 🤖 Chatbot

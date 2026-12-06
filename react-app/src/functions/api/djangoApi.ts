@@ -324,8 +324,7 @@ export const djangoApi = createApi({
       query: (review) => ({
         url: "restaurants/api/review-create/",
         method: "POST",
-        // TODO: drop the hardcoded user once Django derives it from the JWT
-        data: { ...review, user: 1 },
+        data: review,
       }),
       invalidatesTags: [{ type: "Reviews", id: "LIST" }],
     }),
