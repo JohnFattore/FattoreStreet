@@ -24,7 +24,7 @@ class AssetLoadRunnerTest {
             "unresolved", 0,
             "updated", 2,
             "unchanged", 1,
-            "skipped", 0,
+            "blankTicker", 0,
             "secMfTickerRows", 3,
             "unresolvedTickersSample", List.of());
 

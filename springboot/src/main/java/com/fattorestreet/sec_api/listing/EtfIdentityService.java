@@ -40,7 +40,9 @@ public class EtfIdentityService {
      * whose identity changed: a ticker found in the index gets that index's identity and status
      * {@code RESOLVED}; a ticker missing from it is marked {@code UNRESOLVED} but keeps its stored
      * IDs, so a partial or flaky fetch never wipes an identity the ETF corporate-action matchers
-     * depend on.
+     * depend on. No code path clears a stored ID once set (nor does
+     * {@link ListingService#createOrUpdateListing}); a liquidated fund keeps its last IDs with status
+     * {@code UNRESOLVED}.
      *
      * @throws IllegalStateException if the index parses to no rows while fund listings exist, so
      *     an SEC outage or a changed payload fails the run instead of marking every fund unresolved
@@ -58,13 +60,13 @@ public class EtfIdentityService {
         int unchanged = 0;
         int resolved = 0;
         int unresolved = 0;
-        int skipped = 0;
+        int blankTicker = 0;
         List<String> unresolvedTickers = new ArrayList<>();
 
         for (Listing listing : fundListings) {
             String ticker = listing.getTicker();
             if (ticker == null || ticker.isBlank()) {
-                skipped++;
+                blankTicker++;
                 continue;
             }
 
@@ -93,7 +95,7 @@ public class EtfIdentityService {
                 "unchanged", unchanged,
                 "resolved", resolved,
                 "unresolved", unresolved,
-                "skipped", skipped,
+                "blankTicker", blankTicker,
                 "unresolvedTickersSample", unresolvedTickers
         );
     }

@@ -28,7 +28,8 @@ public class ListingService {
                     existing.setAsset(listing.getAsset());
                     // The SEC ticker load sends no fund identity; EtfIdentityService fills it in later.
                     // Copy only the identity fields the caller actually set, so an identity-less update
-                    // keeps what enrichment already resolved instead of nulling it.
+                    // keeps what enrichment already resolved instead of nulling it. A null here means
+                    // "leave it alone", never "clear it": this method cannot remove a stored identity.
                     copyIfPresent(listing.getSecSeriesId(), existing::setSecSeriesId);
                     copyIfPresent(listing.getSecClassContractId(), existing::setSecClassContractId);
                     copyIfPresent(listing.getSecClassTicker(), existing::setSecClassTicker);
