@@ -371,7 +371,7 @@ Everything the retired `/admin/**` query parameters offered, and how to get it n
 |-----------------------|-------------|
 | `/admin/load-hist?days=30` | `hist-load` with `HIST_LOAD_DAYS=30` |
 | `/admin/sync-frames` (full 2009→present) | `fundamentals-load` with `FUNDAMENTALS_LOAD_START_YEAR=2009` |
-| `/admin/asset-load?overwriteExisting=true` | `asset-load` with `ASSET_LOAD_OVERWRITE_EXISTING=true` |
+| `/admin/asset-load?overwriteExisting=true` | `asset-load`, which now re-checks every ETF identity on every run |
 | `/admin/indexes/refresh-stocks?ticker=X` | `index-load` with `INDEX_LOAD_TICKER=X` |
 | `/admin/indexes/rebuild?code=FAT50` | `index-load` rebuilds all three; no single-index override |
 | `/admin/validate-adjusted-prices?ticker=AAPL` | `validate-prices` scoped by index, or run the service locally against a dev database |
@@ -475,7 +475,6 @@ That is pennies a month for now; add a second `imageCountMoreThan` rule if it gr
 | `validate_prices_schedule_enabled` | `true` | Toggle the weekly validation report. |
 | `django_portfolio_base_url` | `https://fattorestreet.com/django/portfolio` | Where the validation job reads its reference price series. Diagnostics only; never persisted. |
 | `asset_load_task_cpu` / `asset_load_task_memory` | `512` / `4096` | The whole ticker universe is held in one map while the two SEC indexes are merged. |
-| `asset_load_overwrite_existing` | `false` | `true` re-resolves already-resolved ETF identities. |
 | `asset_load_schedule_expression` | `cron(0 22 1 * ? *)` | 1st of each month at 22:00; shares `schedule_timezone`. |
 | `asset_load_schedule_enabled` | `true` | Toggle the monthly asset load. |
 | `notification_email` | `""` | Email alerted when a task exits non-zero or fails to start, **and** the destination for the weekly validation report (a separate topic). `""` disables both. |

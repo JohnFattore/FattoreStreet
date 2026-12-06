@@ -729,7 +729,6 @@ resource "aws_ecs_task_definition" "asset_load" {
 
       environment = [
         { name = "APP_RUN_MODE", value = "asset-load" },
-        { name = "ASSET_LOAD_OVERWRITE_EXISTING", value = tostring(var.asset_load_overwrite_existing) },
         { name = "DB_URL", value = "jdbc:postgresql://${var.db_host}:${var.db_port}/${var.db_name}" },
         { name = "DB_USERNAME", value = var.db_username },
       ]

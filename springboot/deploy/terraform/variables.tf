@@ -374,16 +374,6 @@ variable "asset_load_task_memory" {
   default     = 4096
 }
 
-variable "asset_load_overwrite_existing" {
-  description = <<-EOT
-    Overwrite ETF identities that are already resolved rather than only filling gaps
-    (ASSET_LOAD_OVERWRITE_EXISTING). The scheduled run leaves resolved identities alone; flip it
-    in an `aws ecs run-task` override to re-resolve everything.
-  EOT
-  type        = bool
-  default     = false
-}
-
 variable "asset_load_schedule_expression" {
   description = <<-EOT
     EventBridge Scheduler cron for the asset load, in schedule_timezone. Default the 1st of each

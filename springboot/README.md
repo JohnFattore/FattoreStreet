@@ -85,7 +85,6 @@ Before adding or changing any external data source:
 | `FUNDAMENTALS_LOAD_START_YEAR` | `0` (derive from years-back) | Explicit first year for the fundamentals load, clamped to 2009. Set to `2009` for a one-off full backfill |
 | `DJANGO_PORTFOLIO_BASE_URL` | `http://localhost:8000/portfolio` | Base URL for Django portfolio API used by diagnostics-only yfinance validation |
 | `APP_RUN_MODE` | `server` | Which one-shot job to run instead of serving the API: `hist-load`, `index-load`, `fundamentals-load`, `asset-load`, `validate-prices`. See "Run modes" below |
-| `ASSET_LOAD_OVERWRITE_EXISTING` | `false` | When `true`, the asset load re-resolves ETF identities that are already resolved rather than only filling gaps |
 | `VALIDATE_PRICES_INDEX_CODE` | `FAT1000` | Index whose members the weekly adjusted-price validation checks |
 | `VALIDATE_PRICES_MIN_DATE` | `2016-01-01` | Start of the validation comparison window |
 | `VALIDATE_PRICES_SNS_TOPIC_ARN` | (empty) | SNS topic the validation report is published to; empty logs the report instead |
@@ -353,10 +352,12 @@ series/class identity. Runs monthly as the `asset-load` task:
 ```bash
 # Load equities/funds from SEC and enrich ETF series/class identity fields
 APP_RUN_MODE=asset-load mvn spring-boot:run
-
-# Overwrite previously resolved ETF identity rows during load
-APP_RUN_MODE=asset-load ASSET_LOAD_OVERWRITE_EXISTING=true mvn spring-boot:run
 ```
+
+Every run reconciles each fund listing's series/class identity against SEC's current fund ticker
+index and saves only the listings whose identity changed. A ticker missing from the index has its
+identity cleared and is marked `UNRESOLVED`. If the index comes back empty, enrichment fails
+without touching any fund.
 
 The runner exits `1` if it persisted zero tickers — the signature of a missing `SEC_CONTACT_EMAIL`,
 which earns a 403 "Undeclared Automated Tool" on every request and would otherwise look like a
