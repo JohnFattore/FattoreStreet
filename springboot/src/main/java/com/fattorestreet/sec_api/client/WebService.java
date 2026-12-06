@@ -137,15 +137,6 @@ public class WebService {
         return secGet("SEC companyfacts CIK " + paddedCik, url);
     }
 
-    public String fetchCompanyConcept(Long cik, String taxonomy, String tag) {
-        String paddedCik = String.format("%010d", cik);
-        String safeTaxonomy = taxonomy == null ? "" : taxonomy.trim();
-        String safeTag = tag == null ? "" : tag.trim();
-        String url = "https://data.sec.gov/api/xbrl/companyconcept/CIK"
-                + paddedCik + "/" + safeTaxonomy + "/" + safeTag + ".json";
-        return secGet("SEC companyconcept CIK " + paddedCik + " " + safeTaxonomy + ":" + safeTag, url);
-    }
-
     public String fetchSubmissions(Long cik) {
         String paddedCik = String.format("%010d", cik);
         Map<String, String> cache = getSecTickerScopedCache();
