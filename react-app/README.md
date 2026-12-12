@@ -77,7 +77,7 @@ SPA built with [React 18](https://react.dev/) + [TypeScript](https://www.typescr
 
 All API calls go through RTK Query API slices using a custom `axiosBaseQuery`. Endpoints are split across two backends:
 
-- **Django** (`VITE_APP_DJANGO_URL`): React derives per-app API bases (`/users/api/`, `/portfolio/api/`, `/restaurants/api/`, `/chatbot/api/`, `/changeflow/api/`, `/blog/api/`) from this single base; endpoints include assets, accounts, quotes, asset-prices, asset-dividends, asset-splits, quarterly data, asset-info, tickets, and blog
+- **Django** (`VITE_APP_DJANGO_URL`): React derives per-app API bases (`/users/api/`, `/portfolio/api/`, `/restaurants/api/`, `/chatbot/api/`, `/changeflow/api/`, `/blog/api/`) from this single base; endpoints include assets, accounts, quotes, asset-prices, asset-dividends, asset-splits, quarterly data, asset-info, tickets, and blog. `getAssetInfos` splits its tickers into batches of 25 (the server's per-request cap) and merges them, so a portfolio of any size loads
 - **Spring Boot** (`VITE_APP_SPRINGBOOT_URL`): SEC EDGAR fact sheets, quarters, IEX prices, dividends, splits, filing summaries, indexes (`/indexes`, `/index-members` with nested `stock` including `stateHQ` / `stateIncorp`), IWB reference weights (`/iwb-reference-holdings`), FRED economic data (`POST /fred-data`), security search (`GET /listings/search`). All read-only and unauthenticated: the service verifies no tokens, and the admin-job mutations that used to live here were removed with the `/admin/**` routes -- those jobs now run as scheduled Fargate tasks.
 
 The `transformResponse` functions handle snake_case → camelCase conversion.
