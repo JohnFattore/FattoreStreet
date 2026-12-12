@@ -89,6 +89,7 @@ public class IexHistService {
         List<DayTask> toProcess = new ArrayList<>();
         int skipped = 0;
         int notAvailable = 0;
+        int errors = 0;
 
         for (LocalDate date : dates) {
             if (dailyPriceRepository.existsByTradeDate(date)) {
@@ -96,7 +97,16 @@ public class IexHistService {
                 continue;
             }
             String link = topsUrl(date);
-            OptionalLong size = probeSize(link);
+            OptionalLong size;
+            try {
+                size = probeSize(link);
+            } catch (IOException e) {
+                // One day's failed probe (a transient 5xx, a timeout) must not stop the other days.
+                // It counts as an error, so a night where every probe fails still exits non-zero.
+                log.error("[{}] Probe failed: {}", date, e.getMessage());
+                errors++;
+                continue;
+            }
             if (size.isEmpty()) {
                 log.warn("[{}] TOPS file not published (or not public): {}", date, link);
                 notAvailable++;
@@ -106,7 +116,6 @@ public class IexHistService {
         }
 
         int processed = 0;
-        int errors = 0;
 
         CompletableFuture<Path> nextDownload = null;
 
@@ -203,7 +212,8 @@ public class IexHistService {
     /**
      * HEADs the TOPS object and returns its size, or empty when it is not there. 403 and 404 both
      * mean "not published": the bucket denies listing, so GCS answers a missing object with 403.
-     * Any other non-200 status is unexpected and thrown, so an outage is not mistaken for a gap.
+     * Any other non-200 status is unexpected and thrown, so an outage is counted as an error for
+     * that day rather than mistaken for a gap.
      */
     private OptionalLong probeSize(String url) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder()

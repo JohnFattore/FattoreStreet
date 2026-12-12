@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntSupplier;
 import java.util.zip.GZIPOutputStream;
 
@@ -219,13 +220,18 @@ class IexHistServiceTest {
     }
 
     @Test
-    void loadHistData_unexpectedProbeStatusThrows() throws Exception {
-        LocalDate day = latestTradingDay();
-        stubHttp(() -> 503, 200, new byte[0]);
-        when(dailyPriceRepository.existsByTradeDate(day)).thenReturn(false);
+    void loadHistData_failedProbeCountsAsErrorAndOtherDaysStillLoad() throws Exception {
+        // The first day probed (the newest) gets a transient 503; the next one is published.
+        AtomicInteger probes = new AtomicInteger();
+        stubHttp(() -> probes.incrementAndGet() == 1 ? 503 : 200, 200,
+                gzip(PcapTestData.pcap(PcapTestData.udpPacket(PcapTestData.tradeReport(100L, "AAPL", 10, 172.50)))));
+        when(dailyPriceRepository.existsByTradeDate(any())).thenReturn(false);
 
-        IOException e = assertThrows(IOException.class, () -> service.loadHistData(1));
-        assertTrue(e.getMessage().contains("503"));
+        Map<String, Object> result = service.loadHistData(2);
+
+        assertEquals(1, result.get("errors"));
+        assertEquals(1, result.get("processed"));
+        verify(dailyPriceRepository, times(1)).saveAll(any());
     }
 
     @Test
