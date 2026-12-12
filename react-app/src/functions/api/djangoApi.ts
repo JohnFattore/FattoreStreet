@@ -218,6 +218,69 @@ const toRestaurant = (row: IRawRestaurantRow): IRestaurant => ({
   id: row.id,
 });
 
+/**
+ * Most tickers one asset-info request may carry. Mirrors MAX_ASSET_INFO_TICKERS in
+ * django/portfolio/views.py, which answers 400 past it.
+ */
+export const ASSET_INFO_BATCH_SIZE = 25;
+
+/** Keys asset-info items by ticker, converting snake_case to the camelCase interfaces */
+function toAssetInfoRecord(
+  items: IRawAssetInfoItem[],
+): Record<string, IEquityInfo | IETFInfo> {
+  const result: Record<string, IEquityInfo | IETFInfo> = {};
+  items.forEach((item) => {
+    if (item.type === "EQUITY") {
+      result[item.ticker] = {
+        ticker: item.ticker,
+        shortName: item.short_name,
+        longName: item.long_name,
+        type: "EQUITY",
+        exchange: item.exchange,
+        market: item.market,
+        currentPrice: item.current_price,
+        percentChangeDaily: item.percent_change_daily,
+        percentChangeWeekly: item.percent_change_weekly,
+        percentChangeMonthly: item.percent_change_monthly,
+        percentChangeYTD: item.percent_change_YTD,
+        percentChangeYearly: item.percent_change_yearly,
+        percentChange3Years: item.percent_change_3_years,
+        percentChange5Years: item.percent_change_5_years,
+        dividendYield: item.dividend_yield,
+        marketCap: item.market_cap,
+        trailingPE: item.market_cap / item.net_income,
+        incomeTTM: item.net_income,
+        revenueTTM: item.total_revenue,
+        netMarginTTM: item.net_income / item.total_revenue,
+      };
+    } else if (item.type === "ETF" || item.type === "MUTUALFUND") {
+      result[item.ticker] = {
+        ticker: item.ticker,
+        shortName: item.short_name,
+        longName: item.long_name,
+        type: item.type,
+        exchange: item.exchange,
+        market: item.market,
+        currentPrice: item.current_price,
+        percentChangeDaily: item.percent_change_daily,
+        percentChangeWeekly: item.percent_change_weekly,
+        percentChangeMonthly: item.percent_change_monthly,
+        percentChangeYTD: item.percent_change_YTD,
+        percentChangeYearly: item.percent_change_yearly,
+        percentChange3Years: item.percent_change_3_years,
+        percentChange5Years: item.percent_change_5_years,
+        marketCap: item.market_cap,
+        trailingPE: item.ttm_pe,
+        expenseRatio: item.expenseRatio,
+        dividendYield: item.dividend_yield,
+      };
+    } else {
+      throw new Error(`Unknown type '${item.type}' in asset-info response`);
+    }
+  });
+  return result;
+}
+
 export const djangoApi = createApi({
   reducerPath: "djangoApi",
   baseQuery: axiosBaseQuery({
@@ -569,71 +632,33 @@ export const djangoApi = createApi({
       Record<string, IEquityInfo | IETFInfo>,
       string[]
     >({
-      query: (tickers) => ({
-        url: "portfolio/api/asset-info/",
-        method: "GET",
-        params: { tickers: tickers.join(",") },
-        withAuth: false,
-      }),
-      transformResponse: (
-        response: IRawAssetInfoItem[] | { data: IRawAssetInfoItem[] },
-      ): Record<string, IEquityInfo | IETFInfo> => {
-        const items: IRawAssetInfoItem[] = Array.isArray(response)
-          ? response
-          : response.data;
-        const result: Record<string, IEquityInfo | IETFInfo> = {};
-        items.forEach((item) => {
-          if (item.type === "EQUITY") {
-            result[item.ticker] = {
-              ticker: item.ticker,
-              shortName: item.short_name,
-              longName: item.long_name,
-              type: "EQUITY",
-              exchange: item.exchange,
-              market: item.market,
-              currentPrice: item.current_price,
-              percentChangeDaily: item.percent_change_daily,
-              percentChangeWeekly: item.percent_change_weekly,
-              percentChangeMonthly: item.percent_change_monthly,
-              percentChangeYTD: item.percent_change_YTD,
-              percentChangeYearly: item.percent_change_yearly,
-              percentChange3Years: item.percent_change_3_years,
-              percentChange5Years: item.percent_change_5_years,
-              dividendYield: item.dividend_yield,
-              marketCap: item.market_cap,
-              trailingPE: item.market_cap / item.net_income,
-              incomeTTM: item.net_income,
-              revenueTTM: item.total_revenue,
-              netMarginTTM: item.net_income / item.total_revenue,
-            };
-          } else if (item.type === "ETF" || item.type === "MUTUALFUND") {
-            result[item.ticker] = {
-              ticker: item.ticker,
-              shortName: item.short_name,
-              longName: item.long_name,
-              type: item.type,
-              exchange: item.exchange,
-              market: item.market,
-              currentPrice: item.current_price,
-              percentChangeDaily: item.percent_change_daily,
-              percentChangeWeekly: item.percent_change_weekly,
-              percentChangeMonthly: item.percent_change_monthly,
-              percentChangeYTD: item.percent_change_YTD,
-              percentChangeYearly: item.percent_change_yearly,
-              percentChange3Years: item.percent_change_3_years,
-              percentChange5Years: item.percent_change_5_years,
-              marketCap: item.market_cap,
-              trailingPE: item.ttm_pe,
-              expenseRatio: item.expenseRatio,
-              dividendYield: item.dividend_yield,
-            };
-          } else {
-            throw new Error(
-              `Unknown type '${item.type}' in asset-info response`,
-            );
-          }
-        });
-        return result;
+      // A portfolio can hold more tickers than one request may carry, so they go out in
+      // parallel batches and the results merge into one record. Any failed batch fails
+      // the whole query, so components never render a partial portfolio as complete.
+      queryFn: async (tickers, _api, _extraOptions, baseQuery) => {
+        const unique = [...new Set(tickers)];
+        const batches: string[][] = [];
+        for (let i = 0; i < unique.length; i += ASSET_INFO_BATCH_SIZE) {
+          batches.push(unique.slice(i, i + ASSET_INFO_BATCH_SIZE));
+        }
+        const results = await Promise.all(
+          batches.map((batch) =>
+            baseQuery({
+              url: "portfolio/api/asset-info/",
+              method: "GET",
+              params: { tickers: batch.join(",") },
+              withAuth: false,
+            }),
+          ),
+        );
+        const items: IRawAssetInfoItem[] = [];
+        for (const result of results) {
+          if (result.error) return { error: result.error };
+          const response = result.data as
+            IRawAssetInfoItem[] | { data: IRawAssetInfoItem[] };
+          items.push(...(Array.isArray(response) ? response : response.data));
+        }
+        return { data: toAssetInfoRecord(items) };
       },
     }),
     getAssetPrices: builder.query<IAssetPrice[], string>({
