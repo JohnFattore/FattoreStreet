@@ -273,6 +273,12 @@ public class WebService {
                 sleepQuietly(backoffMs);
             }
         }
+        if (lastError == null) {
+            // Unreachable: the constructor clamps secRetryMaxAttempts to >= 1, so the loop
+            // always runs and either returns or records an error. Explicit so SpotBugs
+            // (NP_LOAD_OF_KNOWN_NULL_VALUE) doesn't see a null flowing into the wrap below.
+            throw new IllegalStateException("SEC request '" + requestLabel + "' was never attempted");
+        }
         if (lastError instanceof RuntimeException runtimeEx) {
             throw runtimeEx;
         }
