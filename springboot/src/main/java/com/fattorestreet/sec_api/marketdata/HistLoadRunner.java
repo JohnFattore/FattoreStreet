@@ -1,6 +1,8 @@
 package com.fattorestreet.sec_api.marketdata;
 
+import java.time.LocalDate;
 import java.util.Map;
+import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,6 +15,8 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.stereotype.Component;
 
 import com.fattorestreet.sec_api.corporateaction.PriceAdjustmentService;
+import com.fattorestreet.sec_api.repository.DailyPriceRepository;
+import com.fattorestreet.sec_api.util.MarketTime;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
@@ -39,10 +43,15 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
  * manual {@code hist-load} run still covers everything.
  *
  * <p>Exit codes (surfaced as the container exit code): {@code 0} on completion, {@code 1} when the
- * load throws, every attempted day failed, or the adjustment phase throws. Per-day errors with at
- * least one day processed exit {@code 0} — the load is idempotent ({@code existsByTradeDate} skips),
- * so the next run retries; per-ticker adjustment failures also exit {@code 0} because failed tickers
- * keep NULL adjusted columns and are retried next run.
+ * load throws, every attempted day failed, the adjustment phase throws, or the newest price in
+ * {@code daily_prices} is older than {@value #MAX_PRICE_AGE_DAYS} days after the run. Per-day errors
+ * with at least one day processed exit {@code 0} — the load is idempotent ({@code existsByTradeDate}
+ * skips), so the next run retries; per-ticker adjustment failures also exit {@code 0} because failed
+ * tickers keep NULL adjusted columns and are retried next run.
+ *
+ * <p>The staleness check exists because a day IEX never publishes is indistinguishable from one it
+ * withholds: both answer 403, so a revoked feed or a renamed file would otherwise finish every night
+ * with {@code processed=0} and no alert.
  */
 @Component
 @ConditionalOnProperty(name = "app.run-mode", havingValue = "hist-load")
@@ -50,8 +59,17 @@ public class HistLoadRunner implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(HistLoadRunner.class);
 
+    /**
+     * Calendar days the newest stored price may lag today before the run fails. A healthy run lags
+     * by up to 5: the 02:00 ET run never sees the previous day's file (IEX posts it around 05:00–09:00
+     * ET), and a holiday next to a weekend adds up to two more days. So 6 alerts after roughly three
+     * missed trading days, without false alarms on long weekends.
+     */
+    static final int MAX_PRICE_AGE_DAYS = 6;
+
     private final IexHistService iexHistService;
     private final PriceAdjustmentService priceAdjustmentService;
+    private final DailyPriceRepository dailyPriceRepository;
     private final ConfigurableApplicationContext context;
 
     @Value("${app.hist-load.days:20}")
@@ -65,9 +83,11 @@ public class HistLoadRunner implements ApplicationRunner {
 
     public HistLoadRunner(IexHistService iexHistService,
                           PriceAdjustmentService priceAdjustmentService,
+                          DailyPriceRepository dailyPriceRepository,
                           ConfigurableApplicationContext context) {
         this.iexHistService = iexHistService;
         this.priceAdjustmentService = priceAdjustmentService;
+        this.dailyPriceRepository = dailyPriceRepository;
         this.context = context;
     }
 
@@ -88,7 +108,8 @@ public class HistLoadRunner implements ApplicationRunner {
      * Runs the load, then the price adjustment, and returns the process exit code: {@code 0} on
      * completion (including per-day load errors as long as something was processed, and per-ticker
      * adjustment failures, since both phases are idempotent and retry next run), {@code 1} when the
-     * load throws, every attempted day failed, or the adjustment phase throws.
+     * load throws, every attempted day failed, the adjustment phase throws, or the stored prices are
+     * stale. Adjustment still runs when prices are stale: the rows that did load need it either way.
      */
     int runLoad() {
         long startTime = System.currentTimeMillis();
@@ -109,7 +130,27 @@ public class HistLoadRunner implements ApplicationRunner {
             log.error("IEX HIST load failed", e);
             return 1;
         }
-        return runAdjustment();
+        int adjustmentExit = runAdjustment();
+        int freshnessExit = checkFreshness();
+        return Math.max(adjustmentExit, freshnessExit);
+    }
+
+    private int checkFreshness() {
+        LocalDate today = LocalDate.now(MarketTime.MARKET);
+        Optional<LocalDate> latest = dailyPriceRepository.findLatestTradeDate();
+        if (latest.isEmpty()) {
+            log.error("daily_prices is empty after the load; exiting non-zero so the task is marked failed.");
+            return 1;
+        }
+        LocalDate oldestAllowed = today.minusDays(MAX_PRICE_AGE_DAYS);
+        if (latest.get().isBefore(oldestAllowed)) {
+            log.error("Newest price is {}, more than {} days before {}: IEX files are not reaching us"
+                            + " (feed withheld, URL changed, or every download failing). Exiting non-zero.",
+                    latest.get(), MAX_PRICE_AGE_DAYS, today);
+            return 1;
+        }
+        log.info("Newest price is {} (within {} days)", latest.get(), MAX_PRICE_AGE_DAYS);
+        return 0;
     }
 
     private int runAdjustment() {

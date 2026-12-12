@@ -25,6 +25,9 @@ public interface DailyPriceRepository extends JpaRepository<DailyPrice, Long> {
 
     boolean existsByTradeDate(LocalDate tradeDate);
 
+    @Query("SELECT MAX(d.tradeDate) FROM DailyPrice d")
+    Optional<LocalDate> findLatestTradeDate();
+
     List<DailyPrice> findByTradeDate(LocalDate tradeDate);
 
     @Query("SELECT DISTINCT d.ticker FROM DailyPrice d")
