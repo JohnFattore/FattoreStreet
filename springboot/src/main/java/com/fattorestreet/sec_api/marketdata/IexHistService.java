@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -32,14 +33,18 @@ import com.fattorestreet.sec_api.util.MarketTime;
 import com.fattorestreet.sec_api.util.PcapParser;
 import com.fattorestreet.sec_api.util.PcapParser.TradeReport;
 
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.ObjectMapper;
-
 @Service
 public class IexHistService {
 
     private static final Logger log = LoggerFactory.getLogger(IexHistService.class);
-    private static final String HIST_INDEX_URL = "https://iextrading.com/api/1.0/hist";
+    /**
+     * Public GCS object for one day's TOPS capture; {@code %1$s} is the {@code yyyyMMdd} date. IEX
+     * retired the JSON index at {@code iextrading.com/api/1.0/hist} (it answers 403), so the link is
+     * built from the date instead of looked up. The bucket allows anonymous object reads but not
+     * listing, so a day that was never published (holiday, not yet uploaded) answers 403, not 404.
+     */
+    private static final String TOPS_URL_TEMPLATE =
+            "https://iex.storage.googleapis.com/data/feeds/%1$s/%1$s_IEXTP1_TOPS1.6.pcap.gz";
     private static final DateTimeFormatter KEY_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
 
     private static final String USER_AGENT = "FattoreStreet/1.0";
@@ -52,7 +57,6 @@ public class IexHistService {
     );
 
     private final DailyPriceRepository dailyPriceRepository;
-    private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "iex-download");
@@ -61,9 +65,8 @@ public class IexHistService {
     });
 
     @org.springframework.beans.factory.annotation.Autowired
-    public IexHistService(DailyPriceRepository dailyPriceRepository,
-                          ObjectMapper objectMapper) {
-        this(dailyPriceRepository, objectMapper, HttpClient.newBuilder()
+    public IexHistService(DailyPriceRepository dailyPriceRepository) {
+        this(dailyPriceRepository, HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(60))
@@ -71,23 +74,17 @@ public class IexHistService {
     }
 
     IexHistService(DailyPriceRepository dailyPriceRepository,
-                   ObjectMapper objectMapper,
                    HttpClient httpClient) {
         this.dailyPriceRepository = dailyPriceRepository;
-        this.objectMapper = objectMapper;
         this.httpClient = httpClient;
     }
 
     /**
-     * Run the full pipeline: fetch index, download TOPS PCAPs (with prefetch pipelining),
-     * parse trades, aggregate to OHLCV, and batch-insert into the database.
+     * Run the full pipeline: probe each recent trading day's TOPS PCAP, download them (with
+     * prefetch pipelining), parse trades, aggregate to OHLCV, and batch-insert into the database.
      */
     public Map<String, Object> loadHistData(int days) throws Exception {
-        log.info("Fetching IEX HIST index...");
-        Map<String, List<Map<String, Object>>> histIndex = fetchHistIndex();
-        log.info("Index contains {} trading days", histIndex.size());
-
-        List<LocalDate> dates = tradingDates(days, histIndex.keySet());
+        List<LocalDate> dates = tradingDates(days);
 
         List<DayTask> toProcess = new ArrayList<>();
         int skipped = 0;
@@ -98,15 +95,14 @@ public class IexHistService {
                 skipped++;
                 continue;
             }
-            String dateKey = date.format(KEY_FMT);
-            Map<String, Object> topsEntry = findTopsEntry(histIndex, dateKey);
-            if (topsEntry == null) {
+            String link = topsUrl(date);
+            OptionalLong size = probeSize(link);
+            if (size.isEmpty()) {
+                log.warn("[{}] TOPS file not published (or not public): {}", date, link);
                 notAvailable++;
                 continue;
             }
-            String link = (String) topsEntry.get("link");
-            long sizeMb = Long.parseLong(topsEntry.get("size").toString()) / (1024 * 1024);
-            toProcess.add(new DayTask(date, link, sizeMb));
+            toProcess.add(new DayTask(date, link, size.getAsLong() / (1024 * 1024)));
         }
 
         int processed = 0;
@@ -200,28 +196,32 @@ public class IexHistService {
         }, downloadExecutor);
     }
 
-    private Map<String, List<Map<String, Object>>> fetchHistIndex() throws Exception {
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(HIST_INDEX_URL))
-                .header("User-Agent", USER_AGENT)
-                .timeout(Duration.ofSeconds(60))
-                .GET()
-                .build();
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200) {
-            throw new IOException("HIST index returned HTTP " + response.statusCode());
-        }
-        return objectMapper.readValue(response.body(),
-                new TypeReference<Map<String, List<Map<String, Object>>>>() {});
+    static String topsUrl(LocalDate date) {
+        return TOPS_URL_TEMPLATE.formatted(date.format(KEY_FMT));
     }
 
-    private Map<String, Object> findTopsEntry(Map<String, List<Map<String, Object>>> index, String dateKey) {
-        List<Map<String, Object>> entries = index.get(dateKey);
-        if (entries == null) return null;
-        for (Map<String, Object> entry : entries) {
-            if ("TOPS".equals(entry.get("feed"))) return entry;
+    /**
+     * HEADs the TOPS object and returns its size, or empty when it is not there. 403 and 404 both
+     * mean "not published": the bucket denies listing, so GCS answers a missing object with 403.
+     * Any other non-200 status is unexpected and thrown, so an outage is not mistaken for a gap.
+     */
+    private OptionalLong probeSize(String url) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .header("User-Agent", USER_AGENT)
+                .timeout(Duration.ofSeconds(60))
+                .method("HEAD", HttpRequest.BodyPublishers.noBody())
+                .build();
+        HttpResponse<Void> response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
+        int status = response.statusCode();
+        if (status == 403 || status == 404) {
+            return OptionalLong.empty();
         }
-        return null;
+        if (status != 200) {
+            throw new IOException("HEAD " + url + " returned HTTP " + status);
+        }
+        // Size only feeds the progress log, so a missing Content-Length is not a reason to skip.
+        return OptionalLong.of(response.headers().firstValueAsLong("Content-Length").orElse(0));
     }
 
     private Path downloadToTempFile(String url) throws Exception {
@@ -232,17 +232,21 @@ public class IexHistService {
                 .GET()
                 .build();
         Path temp = Files.createTempFile("iex-tops-", ".pcap.gz");
-        httpClient.send(request, HttpResponse.BodyHandlers.ofFile(temp));
+        HttpResponse<Path> response = httpClient.send(request, HttpResponse.BodyHandlers.ofFile(temp));
+        if (response.statusCode() != 200) {
+            Files.deleteIfExists(temp);
+            throw new IOException("Download " + url + " returned HTTP " + response.statusCode());
+        }
         return temp;
     }
 
-    private List<LocalDate> tradingDates(int numDays, Set<String> availableDates) {
+    private List<LocalDate> tradingDates(int numDays) {
         List<LocalDate> result = new ArrayList<>();
         LocalDate date = LocalDate.now(MarketTime.MARKET).minusDays(1);
         int lookback = numDays * 3;
 
         for (int i = 0; i < lookback && result.size() < numDays; i++) {
-            if (isTradingDay(date) && availableDates.contains(date.format(KEY_FMT))) {
+            if (isTradingDay(date)) {
                 result.add(date);
             }
             date = date.minusDays(1);
