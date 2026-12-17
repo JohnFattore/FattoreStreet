@@ -25,11 +25,10 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
  * created and the application serves the API as usual. Designed for an ephemeral Fargate scheduled
  * task, mirroring {@link com.fattorestreet.sec_api.marketdata.HistLoadRunner} and
  * {@link com.fattorestreet.sec_api.index.IndexLoadRunner}: the task <em>is</em> the work, so there is
- * no inbound HTTP call and no JWT verification. It is the scheduled equivalent of the
- * {@code GET /admin/sync-frames} endpoint.
+ * no inbound HTTP call and no JWT verification. It is the only trigger for the frames sync.
  *
- * <p>Unlike that endpoint, which syncs every year from {@link EdgarService#FRAMES_START_YEAR}, the
- * nightly run covers only a recent window: {@code app.fundamentals-load.years-back} (default 1)
+ * <p>Rather than syncing every year from {@link EdgarService#FRAMES_START_YEAR}, the nightly run
+ * covers only a recent window: {@code app.fundamentals-load.years-back} (default 1)
  * years back through the current year. Frames are fetched per (concept, period), so a full-history
  * sync is thousands of multi-megabyte SEC requests, nearly all of them re-reading settled filings.
  * Two calendar years is enough to absorb amendments and late filers, and quarters upsert by

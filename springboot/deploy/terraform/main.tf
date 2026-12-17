@@ -432,8 +432,8 @@ resource "aws_scheduler_schedule" "index_load" {
 }
 
 # ---------------------------------------------------------------------------
-# Fundamentals load: third daily one-shot task (SEC XBRL frames sync — the
-# scheduled equivalent of GET /admin/sync-frames). Shares the ECR image,
+# Fundamentals load: third daily one-shot task (SEC XBRL frames sync into
+# Quarter rows). Shares the ECR image,
 # cluster, IAM roles, and task SG above — APP_RUN_MODE selects the behavior.
 #
 # Scheduled clear of the other two rather than alongside them. The SEC rate

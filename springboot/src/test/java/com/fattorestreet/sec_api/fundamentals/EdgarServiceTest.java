@@ -144,10 +144,10 @@ class EdgarServiceTest {
         return a;
     }
 
-    // --- syncFramesFull (XBRL frames sync) ---
+    // --- syncFrames (XBRL frames sync) ---
 
     @Test
-    void syncFramesFull_collectsFramesAndDerivesMissingQuarterFromAnnual() throws Exception {
+    void syncFrames_collectsFramesAndDerivesMissingQuarterFromAnnual() throws Exception {
         Asset apple = asset(320193L);
         when(assetRepository.findByIsFund(false)).thenReturn(List.of(apple));
         when(assetRepository.countByIsFund(true)).thenReturn(7L);
@@ -165,10 +165,10 @@ class EdgarServiceTest {
         when(webService.fetchXbrlFrames("us-gaap", "NetIncomeLoss", "USD", "CY2024"))
                 .thenReturn(frame("2024-01-01", "2024-12-31", 1000, 2024, "FY"));
 
-        var result = edgarService.syncFramesFull();
+        var result = edgarService.syncFrames(2024, LocalDate.of(2025, 1, 15));
 
-        assertEquals(1, result.get("equitiesProcessed"));
-        assertEquals(7L, result.get("fundsSkipped"));
+        assertEquals(1, result.equitiesProcessed());
+        assertEquals(7L, result.fundsSkipped());
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Collection<Quarter>> captor = ArgumentCaptor.forClass(Collection.class);
@@ -182,7 +182,7 @@ class EdgarServiceTest {
     }
 
     @Test
-    void syncFramesFull_ignoresFramesForUnknownCiksAndNonQuarterPeriods() throws Exception {
+    void syncFrames_ignoresFramesForUnknownCiksAndNonQuarterPeriods() throws Exception {
         Asset apple = asset(320193L);
         when(assetRepository.findByIsFund(false)).thenReturn(List.of(apple));
         when(assetRepository.countByIsFund(true)).thenReturn(0L);
@@ -200,7 +200,7 @@ class EdgarServiceTest {
                         ]}
                         """);
 
-        edgarService.syncFramesFull();
+        edgarService.syncFrames(2024, LocalDate.of(2025, 1, 15));
 
         verify(quarterService, org.mockito.Mockito.never())
                 .batchUpsertQuarters(any(), any(), any());
@@ -285,19 +285,6 @@ class EdgarServiceTest {
         assertTrue(result.frameRequests() > 0);
         assertEquals(result.frameRequests(), result.frameFailures());
         assertEquals(0, result.quartersPersisted());
-    }
-
-    @Test
-    void syncFramesFull_startsAtTheFramesEpoch() throws Exception {
-        when(assetRepository.findByIsFund(false)).thenReturn(List.of(asset(320193L)));
-        when(assetRepository.countByIsFund(true)).thenReturn(0L);
-        lenient().when(webService.fetchXbrlFrames(anyString(), anyString(), anyString(), anyString()))
-                .thenReturn("{}");
-
-        edgarService.syncFramesFull();
-
-        verify(webService).fetchXbrlFrames("us-gaap", "Revenues", "USD",
-                "CY" + EdgarService.FRAMES_START_YEAR + "Q1");
     }
 
     private static String frame(String start, String end, long val, int fy, String fp) {
