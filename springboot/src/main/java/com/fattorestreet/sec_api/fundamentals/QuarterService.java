@@ -165,5 +165,10 @@ public class QuarterService {
             existing.setPaymentsOfDividends(source.getPaymentsOfDividends());
         if (source.getPaymentsForRepurchaseOfCommonStock() != null)
             existing.setPaymentsForRepurchaseOfCommonStock(source.getPaymentsForRepurchaseOfCommonStock());
+
+        // Each figure's provenance travels with it. The incoming quarter has a source for exactly the
+        // fields it set, which are the fields copied above, so a figure is never left with a stale one.
+        if (source.getFieldSources() != null)
+            source.getFieldSources().forEach(existing::putFieldSource);
     }
 }

@@ -25,6 +25,22 @@ hole in every trailing-twelve-month total. Where a flow figure is missing for a 
 derived from the annual total minus the other quarters. Per-share figures are never derived this
 way, because they don't add up across quarters.
 
+### A quarter is derived only from figures that measure the same thing
+Companies report one headline figure under different SEC concepts that are not equivalent (net
+income with or without minority interests, revenue with or without non-contract income), and many
+switched concepts partway through a year. Subtracting quarters reported under one concept from an
+annual total reported under another yields a number that measures nothing. A missing quarter is
+derived only when the annual total and every quarter subtracted from it were reported under the
+same concept; otherwise the quarter stays missing.
+
+### Every stored figure says where it came from
+Several SEC concepts can fill one headline figure, and some figures are derived rather than
+reported, so a number alone can't be audited. See *Primary sources are the truth* in
+[principles](../principles.md). Each stored figure keeps the SEC concept it was reported under, the
+filing it came from, and whether it was reported or derived and how. You'd know it holds when any
+stored figure can be traced back to a specific filing, or to the reported figures it was derived
+from, without re-running the load.
+
 ### Restatements and late filings overwrite in place
 Companies amend filings and some file late. Each run revisits a recent window of periods, at least
 the last two calendar years, and a restated quarter replaces the old figures rather than sitting
