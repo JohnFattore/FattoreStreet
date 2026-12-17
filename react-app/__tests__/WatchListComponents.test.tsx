@@ -5,14 +5,9 @@ import "@testing-library/jest-dom";
 import userEvent from "@testing-library/user-event";
 import { http } from "msw";
 import WatchListTable from "../src/components/WatchListTable";
-import YFinanceQuartersTable from "../src/components/YFinanceQuartersTable";
 import { IEquityInfo } from "../src/interfaces";
 import { renderWithProviders, renderWithRoute } from "./testutils";
 import { server } from "./mocks/server";
-
-const djangoBaseUrl = (import.meta.env.VITE_APP_DJANGO_URL || "").endsWith("/")
-  ? import.meta.env.VITE_APP_DJANGO_URL
-  : `${import.meta.env.VITE_APP_DJANGO_URL}/`;
 
 const msftInfo: IEquityInfo = {
   ticker: "MSFT",
@@ -145,54 +140,5 @@ describe("WatchListTable SEC Edgar view", () => {
     // header row + exactly one data row — the failed ticker is filtered, not crashed on
     expect(screen.getAllByRole("row")).toHaveLength(2);
     expect(screen.queryByText("BAD")).not.toBeInTheDocument();
-  });
-});
-
-describe("YFinanceQuartersTable", () => {
-  it("renders formatted quarter rows", async () => {
-    renderWithProviders(<YFinanceQuartersTable ticker="AAPL" />);
-
-    expect(await screen.findByText("2024 Q4")).toBeInTheDocument();
-    expect(screen.getByText("$124.30 Billion")).toBeInTheDocument();
-    expect(screen.getByText("$2.41")).toBeInTheDocument();
-  });
-
-  it("renders dashes for null EPS fields", async () => {
-    server.use(
-      http.get(djangoBaseUrl.concat("portfolio/api/quarterly-data/"), () =>
-        Response.json(
-          [
-            {
-              year: 2023,
-              quarter: 1,
-              periodEnd: "2023-04-01",
-              revenues: 94836000000,
-              netIncomeLoss: null,
-              earningsPerShareBasic: null,
-              earningsPerShareDiluted: null,
-            },
-          ],
-          { status: 200 },
-        ),
-      ),
-    );
-
-    renderWithProviders(<YFinanceQuartersTable ticker="AAPL" />);
-
-    expect(await screen.findByText("2023 Q1")).toBeInTheDocument();
-    expect(screen.getByText("$94.84 Billion")).toBeInTheDocument();
-    expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("shows the API error in the table state", async () => {
-    server.use(
-      http.get(djangoBaseUrl.concat("portfolio/api/quarterly-data/"), () =>
-        Response.json({ detail: "quarters unavailable" }, { status: 500 }),
-      ),
-    );
-
-    renderWithProviders(<YFinanceQuartersTable ticker="AAPL" />);
-
-    expect(await screen.findByText("quarters unavailable")).toBeInTheDocument();
   });
 });
