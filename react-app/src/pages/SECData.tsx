@@ -15,7 +15,6 @@ import {
 import { formatString } from "../functions/helperFunctions";
 import { SortableTable } from "../components/SortableTable";
 import { IQuarter } from "../interfaces";
-import YFinanceQuartersTable from "../components/YFinanceQuartersTable";
 import QuarterlyComparison from "../components/QuarterlyComparison";
 import FilingSummaries from "../components/FilingSummaries";
 import CompanyOverview from "../components/CompanyOverview";
@@ -151,8 +150,6 @@ export default function SECData() {
             </Card>
           </Col>
         </Row>
-
-        <YFinanceQuartersTable ticker={ticker || ""} />
 
         <QuarterlyComparison ticker={ticker || ""} />
 
