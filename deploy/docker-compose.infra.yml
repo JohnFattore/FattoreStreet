@@ -72,7 +72,7 @@ services:
   # connection registered in pgadmin should use the read-only pgadmin_ro role,
   # not postgres -- see sql/pgadmin-readonly.sql.
   pgadmin4:
-    image: dpage/pgadmin4:9.19
+    image: dpage/pgadmin4:9.20
     container_name: pgadmin4
     volumes:
       - /mnt/ebs/pgadmin-data:/var/lib/pgadmin
