@@ -18,6 +18,7 @@ import org.springframework.web.client.HttpClientErrorException;
 
 import com.fattorestreet.sec_api.client.WebService;
 import com.fattorestreet.sec_api.model.Asset;
+import com.fattorestreet.sec_api.model.FieldSource;
 import com.fattorestreet.sec_api.model.Quarter;
 import com.fattorestreet.sec_api.repository.AssetRepository;
 
@@ -182,6 +183,35 @@ class EdgarServiceTest {
     }
 
     @Test
+    void syncFrames_firstListedTagWinsForBalanceSheetFields() throws Exception {
+        when(assetRepository.findByIsFund(false)).thenReturn(List.of(asset(320193L)));
+        when(assetRepository.countByIsFund(true)).thenReturn(0L);
+        lenient().when(webService.fetchXbrlFrames(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn("{}");
+
+        // The company reports total inventory and its finished-goods subset. The fallback is fetched
+        // after the primary tag and must not overwrite it, as it did when getQuarterField had no
+        // balance-sheet cases and so always reported the field as unset.
+        when(webService.fetchXbrlFrames("us-gaap", "InventoryNet", "USD", "CY2026Q1I"))
+                .thenReturn(instantFrame("2026-03-31", 500));
+        when(webService.fetchXbrlFrames("us-gaap", "InventoryFinishedGoods", "USD", "CY2026Q1I"))
+                .thenReturn(instantFrame("2026-03-31", 120));
+        when(webService.fetchXbrlFrames("us-gaap", "StockholdersEquity", "USD", "CY2026Q1I"))
+                .thenReturn(instantFrame("2026-03-31", 900));
+        when(webService.fetchXbrlFrames("us-gaap", "CommonStockholdersEquity", "USD", "CY2026Q1I"))
+                .thenReturn(instantFrame("2026-03-31", 850));
+
+        edgarService.syncFrames(2026, LocalDate.of(2026, 4, 15));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Collection<Quarter>> captor = ArgumentCaptor.forClass(Collection.class);
+        verify(quarterService).batchUpsertQuarters(eq(2026), eq(1), captor.capture());
+        Quarter q1 = captor.getValue().iterator().next();
+        assertEquals(500L, q1.getInventoryNet());
+        assertEquals(900L, q1.getStockholdersEquity());
+    }
+
+    @Test
     void syncFrames_ignoresFramesForUnknownCiksAndNonQuarterPeriods() throws Exception {
         Asset apple = asset(320193L);
         when(assetRepository.findByIsFund(false)).thenReturn(List.of(apple));
@@ -204,6 +234,75 @@ class EdgarServiceTest {
 
         verify(quarterService, org.mockito.Mockito.never())
                 .batchUpsertQuarters(any(), any(), any());
+    }
+
+    // --- provenance (field sources) ---
+
+    @Test
+    void syncFrames_recordsWhereEachFigureCameFrom() throws Exception {
+        when(assetRepository.findByIsFund(false)).thenReturn(List.of(asset(320193L)));
+        when(assetRepository.countByIsFund(true)).thenReturn(0L);
+        lenient().when(webService.fetchXbrlFrames(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn("{}");
+        when(webService.fetchXbrlFrames("us-gaap", "NetIncomeLoss", "USD", "CY2024Q1"))
+                .thenReturn(frame("2024-01-01", "2024-03-31", 100, 2024, "Q1"));
+        when(webService.fetchXbrlFrames("us-gaap", "NetIncomeLoss", "USD", "CY2024Q2"))
+                .thenReturn(frame("2024-04-01", "2024-06-30", 200, 2024, "Q2"));
+        when(webService.fetchXbrlFrames("us-gaap", "NetIncomeLoss", "USD", "CY2024Q3"))
+                .thenReturn(frame("2024-07-01", "2024-09-30", 300, 2024, "Q3"));
+        when(webService.fetchXbrlFrames("us-gaap", "NetIncomeLoss", "USD", "CY2024"))
+                .thenReturn(frame("2024-01-01", "2024-12-31", 1000, 2024, "FY"));
+
+        edgarService.syncFrames(2024, LocalDate.of(2025, 1, 15));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Collection<Quarter>> captor = ArgumentCaptor.forClass(Collection.class);
+        verify(quarterService).batchUpsertQuarters(eq(2024), eq(1), captor.capture());
+        FieldSource q1 = captor.getValue().iterator().next().getFieldSource("netIncomeLoss");
+        assertEquals(new FieldSource("NetIncomeLoss", FieldSource.Method.REPORTED, "accn-Q1"), q1);
+
+        verify(quarterService).batchUpsertQuarters(eq(2024), eq(4), captor.capture());
+        FieldSource q4 = captor.getValue().iterator().next().getFieldSource("netIncomeLoss");
+        assertEquals(new FieldSource("NetIncomeLoss", FieldSource.Method.ANNUAL_MINUS_QUARTERS, "accn-FY"), q4,
+                "a derived figure names the concept and filing of the annual total it came from");
+    }
+
+    @Test
+    void syncFrames_doesNotDeriveAQuarterAcrossDifferentConcepts() throws Exception {
+        when(assetRepository.findByIsFund(false)).thenReturn(List.of(asset(320193L)));
+        when(assetRepository.countByIsFund(true)).thenReturn(0L);
+        lenient().when(webService.fetchXbrlFrames(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn("{}");
+        // Quarters exclude minority interests (NetIncomeLoss); the only annual total includes them
+        // (ProfitLoss). Subtracting one from the other measures nothing.
+        when(webService.fetchXbrlFrames("us-gaap", "NetIncomeLoss", "USD", "CY2024Q1"))
+                .thenReturn(frame("2024-01-01", "2024-03-31", 100, 2024, "Q1"));
+        when(webService.fetchXbrlFrames("us-gaap", "NetIncomeLoss", "USD", "CY2024Q2"))
+                .thenReturn(frame("2024-04-01", "2024-06-30", 200, 2024, "Q2"));
+        when(webService.fetchXbrlFrames("us-gaap", "NetIncomeLoss", "USD", "CY2024Q3"))
+                .thenReturn(frame("2024-07-01", "2024-09-30", 300, 2024, "Q3"));
+        when(webService.fetchXbrlFrames("us-gaap", "ProfitLoss", "USD", "CY2024"))
+                .thenReturn(frame("2024-01-01", "2024-12-31", 1100, 2024, "FY"));
+
+        edgarService.syncFrames(2024, LocalDate.of(2025, 1, 15));
+
+        verify(quarterService).batchUpsertQuarters(eq(2024), eq(3), any());
+        verify(quarterService, org.mockito.Mockito.never()).batchUpsertQuarters(eq(2024), eq(4), any());
+    }
+
+    @Test
+    void deriveBalanceSheetFields_marksTheDerivedFigure() throws Exception {
+        Quarter q = new Quarter();
+        q.setAssets(1000L);
+        q.setLiabilities(600L);
+        q.putFieldSource("assets", FieldSource.reported("Assets", "accn-1"));
+        q.putFieldSource("liabilities", FieldSource.reported("Liabilities", "accn-1"));
+
+        callDeriveBalanceSheetFields(q);
+
+        assertEquals(400L, q.getStockholdersEquity());
+        assertEquals(FieldSource.Method.BALANCE_SHEET_IDENTITY, q.getFieldSource("stockholdersEquity").method());
+        assertEquals(FieldSource.Method.REPORTED, q.getFieldSource("assets").method());
     }
 
     // --- syncFrames (bounded year window) ---
@@ -290,8 +389,18 @@ class EdgarServiceTest {
     private static String frame(String start, String end, long val, int fy, String fp) {
         return """
                 {"data": [
-                  {"cik": 320193, "start": "%s", "end": "%s", "val": %d, "fy": %d, "fp": "%s"}
+                  {"cik": 320193, "start": "%s", "end": "%s", "val": %d, "fy": %d, "fp": "%s",
+                   "accn": "accn-%s"}
                 ]}
-                """.formatted(start, end, val, fy, fp);
+                """.formatted(start, end, val, fy, fp, fp);
+    }
+
+    /** A balance-sheet (instant) frame: SEC sends no start date and no fiscal period for these. */
+    private static String instantFrame(String end, long val) {
+        return """
+                {"data": [
+                  {"cik": 320193, "end": "%s", "val": %d}
+                ]}
+                """.formatted(end, val);
     }
 }
