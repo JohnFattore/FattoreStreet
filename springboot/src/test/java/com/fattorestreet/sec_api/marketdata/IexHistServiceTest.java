@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntSupplier;
 import java.util.zip.GZIPOutputStream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -28,8 +30,6 @@ import com.fattorestreet.sec_api.model.DailyPrice;
 import com.fattorestreet.sec_api.repository.DailyPriceRepository;
 import com.fattorestreet.sec_api.testsupport.PcapTestData;
 import com.fattorestreet.sec_api.util.MarketTime;
-
-import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -49,7 +49,7 @@ class IexHistServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new IexHistService(dailyPriceRepository, new ObjectMapper(), httpClient);
+        service = new IexHistService(dailyPriceRepository, httpClient);
     }
 
     /** Most recent date before today that the service considers a trading day. */
@@ -76,17 +76,6 @@ class IexHistServiceTest {
         return true;
     }
 
-    private static String histIndexJson(LocalDate date) {
-        return """
-                {
-                  "%s": [
-                    {"feed": "DEEP", "link": "https://example.test/deep.pcap.gz", "size": "1048576"},
-                    {"feed": "TOPS", "link": "https://example.test/tops.pcap.gz", "size": "2097152"}
-                  ]
-                }
-                """.formatted(date.format(KEY_FMT));
-    }
-
     private static byte[] gzip(byte[] bytes) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (GZIPOutputStream gz = new GZIPOutputStream(out)) {
@@ -96,26 +85,32 @@ class IexHistServiceTest {
     }
 
     /**
-     * Stubs the HttpClient: the HIST index URL answers with JSON, the TOPS download URL streams
-     * the given bytes through the service's real ofFile BodyHandler so its temp file gets written.
+     * Stubs the HttpClient: a HEAD probe answers {@code headStatus} with a Content-Length, and a GET
+     * answers {@code getStatus}, streaming the given bytes through the service's real ofFile
+     * BodyHandler so its temp file gets written.
      */
-    private void stubHttp(String indexJson, byte[] downloadBytes) throws Exception {
+    private void stubHttp(IntSupplier headStatus, int getStatus, byte[] downloadBytes) throws Exception {
         when(httpClient.send(any(HttpRequest.class), any()))
                 .thenAnswer(invocation -> {
                     HttpRequest request = invocation.getArgument(0);
-                    if (request.uri().toString().contains("iextrading.com/api/1.0/hist")) {
-                        HttpResponse<String> response = mock(HttpResponse.class);
-                        when(response.statusCode()).thenReturn(200);
-                        when(response.body()).thenReturn(indexJson);
+                    if ("HEAD".equals(request.method())) {
+                        HttpResponse<Void> response = mock(HttpResponse.class);
+                        when(response.statusCode()).thenReturn(headStatus.getAsInt());
+                        lenient().when(response.headers()).thenReturn(HttpHeaders.of(
+                                Map.of("Content-Length", List.of("2097152")), (a, b) -> true));
                         return response;
                     }
                     HttpResponse.BodyHandler<Object> handler = invocation.getArgument(1);
                     Object body = feedBodyHandler(handler, downloadBytes);
                     HttpResponse<Object> response = mock(HttpResponse.class);
-                    lenient().when(response.statusCode()).thenReturn(200);
+                    lenient().when(response.statusCode()).thenReturn(getStatus);
                     lenient().when(response.body()).thenReturn(body);
                     return response;
                 });
+    }
+
+    private void stubHttp(byte[] downloadBytes) throws Exception {
+        stubHttp(() -> 200, 200, downloadBytes);
     }
 
     private static <T> T feedBodyHandler(HttpResponse.BodyHandler<T> handler, byte[] bytes) {
@@ -143,7 +138,7 @@ class IexHistServiceTest {
                         PcapTestData.tradeReport(300L, "AAPL", 30, 171.00),
                         PcapTestData.tradeReport(400L, "AAPL", 40, 173.25),
                         PcapTestData.tradeReport(250L, "MSFT", 5, 410.00)));
-        stubHttp(histIndexJson(day), gzip(capture));
+        stubHttp(gzip(capture));
         when(dailyPriceRepository.existsByTradeDate(day)).thenReturn(false);
 
         Map<String, Object> result = service.loadHistData(1);
@@ -174,7 +169,6 @@ class IexHistServiceTest {
     @Test
     void loadHistData_skipsDatesAlreadyInDatabase() throws Exception {
         LocalDate day = latestTradingDay();
-        stubHttp(histIndexJson(day), new byte[0]);
         when(dailyPriceRepository.existsByTradeDate(day)).thenReturn(true);
 
         Map<String, Object> result = service.loadHistData(1);
@@ -182,57 +176,83 @@ class IexHistServiceTest {
         assertEquals(0, result.get("processed"));
         assertEquals(1, result.get("skipped"));
         verify(dailyPriceRepository, never()).saveAll(any());
-        // Only the index fetch; no pcap download.
-        verify(httpClient, times(1)).send(any(), any());
+        // Already loaded: neither probed nor downloaded.
+        verify(httpClient, never()).send(any(), any());
     }
 
     @Test
-    void loadHistData_reportsDatesWithoutTopsFeed() throws Exception {
+    void topsUrl_buildsPublicBucketPathFromDate() {
+        assertEquals("https://iex.storage.googleapis.com/data/feeds/20261211/20261211_IEXTP1_TOPS1.6.pcap.gz",
+                IexHistService.topsUrl(LocalDate.of(2026, 12, 11)));
+    }
+
+    @Test
+    void loadHistData_unpublishedDayCountsAsNotAvailable() throws Exception {
         LocalDate day = latestTradingDay();
-        String indexWithoutTops = """
-                {
-                  "%s": [
-                    {"feed": "DEEP", "link": "https://example.test/deep.pcap.gz", "size": "1048576"}
-                  ]
-                }
-                """.formatted(day.format(KEY_FMT));
-        stubHttp(indexWithoutTops, new byte[0]);
+        // The bucket denies listing, so a missing object answers 403 rather than 404.
+        stubHttp(() -> 403, 200, new byte[0]);
         when(dailyPriceRepository.existsByTradeDate(day)).thenReturn(false);
 
         Map<String, Object> result = service.loadHistData(1);
 
         assertEquals(0, result.get("processed"));
         assertEquals(1, result.get("notAvailable"));
+        assertEquals(0, result.get("errors"));
+        // Probed once, never downloaded.
+        verify(httpClient, times(1)).send(any(), any());
     }
 
     @Test
-    void loadHistData_nonTradingDaysAreNeverRequested() throws Exception {
-        // Index only lists days the exchange published; an empty index means no dates qualify.
-        stubHttp("{}", new byte[0]);
+    void loadHistData_onlyProbesTradingDays() throws Exception {
+        stubHttp(() -> 403, 200, new byte[0]);
+        when(dailyPriceRepository.existsByTradeDate(any())).thenReturn(false);
 
-        Map<String, Object> result = service.loadHistData(3);
+        Map<String, Object> result = service.loadHistData(5);
+
+        assertEquals(5, result.get("notAvailable"));
+        ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(httpClient, times(5)).send(captor.capture(), any());
+        for (HttpRequest request : captor.getAllValues()) {
+            String path = request.uri().getPath();
+            String key = path.substring(path.lastIndexOf('/') + 1, path.lastIndexOf('/') + 9);
+            assertTrue(isTradingDay(LocalDate.parse(key, KEY_FMT)), "probed non-trading day " + key);
+        }
+    }
+
+    @Test
+    void loadHistData_failedProbeCountsAsErrorAndOtherDaysStillLoad() throws Exception {
+        // The first day probed (the newest) gets a transient 503; the next one is published.
+        AtomicInteger probes = new AtomicInteger();
+        stubHttp(() -> probes.incrementAndGet() == 1 ? 503 : 200, 200,
+                gzip(PcapTestData.pcap(PcapTestData.udpPacket(PcapTestData.tradeReport(100L, "AAPL", 10, 172.50)))));
+        when(dailyPriceRepository.existsByTradeDate(any())).thenReturn(false);
+
+        Map<String, Object> result = service.loadHistData(2);
+
+        assertEquals(1, result.get("errors"));
+        assertEquals(1, result.get("processed"));
+        verify(dailyPriceRepository, times(1)).saveAll(any());
+    }
+
+    @Test
+    void loadHistData_failedDownloadCountsAsError() throws Exception {
+        LocalDate day = latestTradingDay();
+        // Published at probe time but the GET is refused: an error, not a parse of the error body.
+        stubHttp(() -> 200, 403, new byte[0]);
+        when(dailyPriceRepository.existsByTradeDate(day)).thenReturn(false);
+
+        Map<String, Object> result = service.loadHistData(1);
 
         assertEquals(0, result.get("processed"));
-        assertEquals(0, result.get("skipped"));
-        assertEquals(0, result.get("notAvailable"));
-        verify(dailyPriceRepository, never()).existsByTradeDate(any());
-    }
-
-    @Test
-    void loadHistData_indexHttpErrorThrows() throws Exception {
-        HttpResponse<String> response = mock(HttpResponse.class);
-        when(response.statusCode()).thenReturn(503);
-        when(httpClient.send(any(HttpRequest.class), any())).thenAnswer(invocation -> response);
-
-        IOException e = assertThrows(IOException.class, () -> service.loadHistData(1));
-        assertTrue(e.getMessage().contains("503"));
+        assertEquals(1, result.get("errors"));
+        verify(dailyPriceRepository, never()).saveAll(any());
     }
 
     @Test
     void loadHistData_corruptDownloadCountsAsErrorAndContinues() throws Exception {
         LocalDate day = latestTradingDay();
         // Not gzip data: parseGzip fails, the day is recorded as an error, no save happens.
-        stubHttp(histIndexJson(day), new byte[]{1, 2, 3, 4});
+        stubHttp(new byte[]{1, 2, 3, 4});
         when(dailyPriceRepository.existsByTradeDate(day)).thenReturn(false);
 
         Map<String, Object> result = service.loadHistData(1);

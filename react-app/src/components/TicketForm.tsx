@@ -21,12 +21,12 @@ const schema = yup.object({
 });
 
 export default function TicketForm() {
-  const [postTicket, { error, isLoading }] = usePostTicketMutation();
+  const [postTicket, { error, isLoading, isSuccess }] = usePostTicketMutation();
   const {
     register,
     handleSubmit,
     reset,
-    formState: { errors, isSubmitSuccessful },
+    formState: { errors },
   } = useForm<ITicketFormInput>({
     resolver: yupResolver(schema),
     defaultValues: {
@@ -46,7 +46,7 @@ export default function TicketForm() {
       <p className="text-muted mb-3">
         Share bugs, feature requests, or workflow issues with the team.
       </p>
-      {isSubmitSuccessful && !error ? (
+      {isSuccess ? (
         <Alert variant="success">Thanks, your ticket was submitted.</Alert>
       ) : null}
       {error ? (

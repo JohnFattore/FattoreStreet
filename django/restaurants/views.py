@@ -15,13 +15,13 @@ class RestaurantListView(generics.ListAPIView):
 class ReviewRetrieveDestroyView(generics.RetrieveDestroyAPIView):
     queryset = Review.objects.all().select_related("restaurant")
     serializer_class = ReviewSerializer
-    permission_classes = [IsOwner]
+    permission_classes = [permissions.IsAuthenticated, IsOwner]
 
 # API endpoint for 'get' assets and 'post' asset
 class ReviewListView(generics.ListAPIView):
     queryset = Review.objects.all()
     serializer_class = ReviewSerializer
-    permission_classes = [IsOwner]
+    permission_classes = [permissions.IsAuthenticated, IsOwner]
     def get_queryset(self):
         return Review.objects.filter(user=self.request.user).select_related("restaurant") 
 
@@ -35,7 +35,7 @@ class ReviewCreateView(generics.CreateAPIView):
 class ReviewUpdateView(generics.UpdateAPIView):
     queryset = Review.objects.all()
     serializer_class = ReviewSerializer
-    permission_classes = [IsOwner]
+    permission_classes = [permissions.IsAuthenticated, IsOwner]
 
 #class RestaurantRecommenderView(generics.ListCreateAPIView):
 #    queryset = Restaurant.objects.all()

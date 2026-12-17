@@ -89,7 +89,7 @@ Postgres on the EC2 instance  (its SG gets one ingress rule from the shared task
 
 Cost shape: you pay for ~4 GB only for the minutes the task runs each night, not all month.
 **No NAT gateway** — the task uses a public subnet with a public IP so it can reach ECR and
-`iextrading.com` directly (a NAT would cost ~$32/mo and defeat the purpose).
+`iex.storage.googleapis.com` (the public bucket holding the IEX HIST files) directly (a NAT would cost ~$32/mo and defeat the purpose).
 
 ## One-time prerequisites
 
@@ -371,7 +371,7 @@ Everything the retired `/admin/**` query parameters offered, and how to get it n
 |-----------------------|-------------|
 | `/admin/load-hist?days=30` | `hist-load` with `HIST_LOAD_DAYS=30` |
 | `/admin/sync-frames` (full 2009→present) | `fundamentals-load` with `FUNDAMENTALS_LOAD_START_YEAR=2009` |
-| `/admin/asset-load?overwriteExisting=true` | `asset-load` with `ASSET_LOAD_OVERWRITE_EXISTING=true` |
+| `/admin/asset-load?overwriteExisting=true` | `asset-load`, which now re-checks every ETF identity on every run |
 | `/admin/indexes/refresh-stocks?ticker=X` | `index-load` with `INDEX_LOAD_TICKER=X` |
 | `/admin/indexes/rebuild?code=FAT50` | `index-load` rebuilds all three; no single-index override |
 | `/admin/validate-adjusted-prices?ticker=AAPL` | `validate-prices` scoped by index, or run the service locally against a dev database |
@@ -410,8 +410,11 @@ whenever a task in the cluster stops with a non-zero exit code or fails to start
 `terraform apply`, **confirm the subscription** from the email AWS sends (until then, no alerts
 are delivered).
 
-Both runners exit `1` only on total failure — the load throwing, every attempted day failing, or
-the index refresh falling below the rebuild guard. Partial errors (some days, some tickers) exit
+Both runners exit `1` only on total failure — the load throwing, every attempted day failing, the
+newest stored price being more than 6 days old after a `hist-load` run, or the index refresh falling
+below the rebuild guard. The staleness check catches IEX withholding or renaming its files: an
+unpublished day and a withheld one both answer 403 and count as "not available", so without it a
+dead feed would exit `0` every night. Partial errors (some days, some tickers) exit
 `0` and self-heal on the next night's idempotent run, so an alert always means that night's run
 did no useful work. There are no automatic retries (`maximum_retry_attempts = 0`); on an alert,
 check the CloudWatch logs and, once fixed, either wait for the next scheduled run or re-run
@@ -475,7 +478,6 @@ That is pennies a month for now; add a second `imageCountMoreThan` rule if it gr
 | `validate_prices_schedule_enabled` | `true` | Toggle the weekly validation report. |
 | `django_portfolio_base_url` | `https://fattorestreet.com/django/portfolio` | Where the validation job reads its reference price series. Diagnostics only; never persisted. |
 | `asset_load_task_cpu` / `asset_load_task_memory` | `512` / `4096` | The whole ticker universe is held in one map while the two SEC indexes are merged. |
-| `asset_load_overwrite_existing` | `false` | `true` re-resolves already-resolved ETF identities. |
 | `asset_load_schedule_expression` | `cron(0 22 1 * ? *)` | 1st of each month at 22:00; shares `schedule_timezone`. |
 | `asset_load_schedule_enabled` | `true` | Toggle the monthly asset load. |
 | `notification_email` | `""` | Email alerted when a task exits non-zero or fails to start, **and** the destination for the weekly validation report (a separate topic). `""` disables both. |

@@ -6,34 +6,30 @@ from tests.base import BaseAPITestCase
 
 
 class ChangeRequestAPITests(BaseAPITestCase):
+    """Change requests are the author's private queue, edited only in Django
+    admin, so the API exposes no route for them at all."""
+
     def setUp(self):
         super().setUp()
         self.url = "/changeflow/api/requests/"
-        self.payload = {
-            "title": "Test Request",
-            "description": "This is a test",
-            "priority": "HIGH",
-            "data": {"key": "value"},
-        }
+        self.change_request = ChangeRequest.objects.create(title="Request 1")
+        self.detail_url = f"{self.url}{self.change_request.id}/"
 
-    def test_create_change_request(self):
+    def test_list_and_create_are_not_routed(self):
         self.authenticate_client()
-        response = self.client.post(self.url, self.payload, format="json")
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(self.client.get(self.url).status_code, status.HTTP_404_NOT_FOUND)
+        response = self.client.post(self.url, {"title": "Fake"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(ChangeRequest.objects.count(), 1)
-        self.assertEqual(ChangeRequest.objects.get().title, "Test Request")
 
-    def test_create_change_request_unauthenticated(self):
-        response = self.client.post(self.url, self.payload, format="json")
-        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
-
-    def test_get_change_requests(self):
+    def test_detail_update_and_delete_are_not_routed(self):
         self.authenticate_client()
-        ChangeRequest.objects.create(title="Request 1")
-        ChangeRequest.objects.create(title="Request 2")
-        response = self.client.get(self.url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 2)
+        self.assertEqual(self.client.get(self.detail_url).status_code, status.HTTP_404_NOT_FOUND)
+        response = self.client.patch(self.detail_url, {"title": "Changed"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.delete(self.detail_url).status_code, status.HTTP_404_NOT_FOUND)
+        self.change_request.refresh_from_db()
+        self.assertEqual(self.change_request.title, "Request 1")
 
 
 class TicketCreateTests(BaseAPITestCase):

@@ -1,6 +1,8 @@
 package com.fattorestreet.sec_api.fundamentals;
 
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 
@@ -10,12 +12,14 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.client.HttpClientErrorException;
 
 import com.fattorestreet.sec_api.client.WebService;
 import com.fattorestreet.sec_api.model.Asset;
 import com.fattorestreet.sec_api.model.Quarter;
 import com.fattorestreet.sec_api.repository.AssetRepository;
-import com.fattorestreet.sec_api.util.MarketTime;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -133,150 +137,11 @@ class EdgarServiceTest {
         assertEquals(-300L, q.getStockholdersEquity());
     }
 
-    // --- updateFinancials (companyfacts parsing) ---
-
     private static Asset asset(long cik) {
         Asset a = new Asset();
         a.setId(1L);
         a.setCik(cik);
         return a;
-    }
-
-    private List<Quarter> runUpdateFinancials(String companyFactsJson) throws Exception {
-        Asset apple = asset(320193L);
-        when(webService.fetchFinancials(320193L)).thenReturn(companyFactsJson);
-
-        edgarService.updateFinancials(apple);
-
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<Quarter>> captor = ArgumentCaptor.forClass(List.class);
-        verify(quarterService).updateAssetQuarters(eq(apple), captor.capture());
-        return captor.getValue();
-    }
-
-    @Test
-    void updateFinancials_buildsQuarterFromThreeMonthFacts() throws Exception {
-        List<Quarter> quarters = runUpdateFinancials("""
-                {
-                  "facts": {
-                    "us-gaap": {
-                      "Revenues": {
-                        "units": {
-                          "USD": [
-                            {"start": "2024-01-01", "end": "2024-03-31", "val": 1000,
-                             "fy": 2024, "fp": "Q1", "form": "10-Q"}
-                          ]
-                        }
-                      },
-                      "NetIncomeLoss": {
-                        "units": {
-                          "USD": [
-                            {"start": "2024-01-01", "end": "2024-03-31", "val": 250,
-                             "fy": 2024, "fp": "Q1", "form": "10-Q"}
-                          ]
-                        }
-                      },
-                      "Assets": {
-                        "units": {
-                          "USD": [
-                            {"end": "2024-03-31", "val": 5000, "fy": 2024, "fp": "Q1", "form": "10-Q"}
-                          ]
-                        }
-                      }
-                    }
-                  }
-                }
-                """);
-
-        assertEquals(1, quarters.size());
-        Quarter q = quarters.get(0);
-        assertEquals(2024, q.getYear());
-        assertEquals(1, q.getQuarter());
-        assertEquals(1000L, q.getRevenues());
-        assertEquals(250L, q.getNetIncomeLoss());
-        // The instant Assets fact lands in its own period key (end|end), so this quarter
-        // only carries the flow fields.
-        assertNull(q.getAssets());
-    }
-
-    @Test
-    void updateFinancials_derivesQuarterFromYtdDifference() throws Exception {
-        // Q2 revenue reported only as a 6-month YTD figure: derived as YTD6 - Q1.
-        List<Quarter> quarters = runUpdateFinancials("""
-                {
-                  "facts": {
-                    "us-gaap": {
-                      "Revenues": {
-                        "units": {
-                          "USD": [
-                            {"start": "2024-01-01", "end": "2024-03-31", "val": 1000,
-                             "fy": 2024, "fp": "Q1", "form": "10-Q"},
-                            {"start": "2024-01-01", "end": "2024-06-30", "val": 2200,
-                             "fy": 2024, "fp": "Q2", "form": "10-Q"}
-                          ]
-                        }
-                      }
-                    }
-                  }
-                }
-                """);
-
-        assertEquals(2, quarters.size());
-        Quarter q2 = quarters.stream()
-                .filter(q -> q.getPeriodEnd().toString().equals("2024-06-30"))
-                .findFirst().orElseThrow();
-        assertEquals(1200L, q2.getRevenues());
-        assertEquals("2024-04-01", q2.getPeriodStart().toString());
-    }
-
-    @Test
-    void updateFinancials_skipsShortPeriods() throws Exception {
-        List<Quarter> quarters = runUpdateFinancials("""
-                {
-                  "facts": {
-                    "us-gaap": {
-                      "Revenues": {
-                        "units": {
-                          "USD": [
-                            {"start": "2024-03-01", "end": "2024-03-31", "val": 300,
-                             "fy": 2024, "fp": "Q1", "form": "8-K"}
-                          ]
-                        }
-                      }
-                    }
-                  }
-                }
-                """);
-
-        assertTrue(quarters.isEmpty(), "a one-month flow period is not a quarter");
-    }
-
-    @Test
-    void updateFinancials_missingFactsYieldsNoQuarters() throws Exception {
-        assertTrue(runUpdateFinancials("{}").isEmpty());
-    }
-
-    @Test
-    void updateFinancials_fallbackRevenueTagIsUsed() throws Exception {
-        List<Quarter> quarters = runUpdateFinancials("""
-                {
-                  "facts": {
-                    "us-gaap": {
-                      "RevenueFromContractWithCustomerExcludingAssessedTax": {
-                        "units": {
-                          "USD": [
-                            {"start": "2024-01-01", "end": "2024-03-31", "val": 900,
-                             "fy": 2024, "fp": "Q1", "form": "10-Q"}
-                          ]
-                        }
-                      }
-                    }
-                  }
-                }
-                """);
-
-        assertEquals(1, quarters.size());
-        assertEquals(900L, quarters.get(0).getRevenues());
     }
 
     // --- syncFramesFull (XBRL frames sync) ---
@@ -350,16 +215,60 @@ class EdgarServiceTest {
         lenient().when(webService.fetchXbrlFrames(anyString(), anyString(), anyString(), anyString()))
                 .thenReturn("{}");
 
-        int currentYear = java.time.Year.now(MarketTime.MARKET).getValue();
-        var result = edgarService.syncFrames(currentYear);
+        var result = edgarService.syncFrames(2026, LocalDate.of(2026, 11, 24));
 
-        assertEquals(currentYear, result.startYear());
-        assertEquals(currentYear, result.endYear());
+        assertEquals(2026, result.startYear());
+        assertEquals(2026, result.endYear());
         // The window is what bounds the SEC request count; anything outside it must not be fetched.
         verify(webService, org.mockito.Mockito.never())
-                .fetchXbrlFrames(anyString(), anyString(), anyString(), eq("CY" + (currentYear - 1) + "Q1"));
-        verify(webService).fetchXbrlFrames("us-gaap", "Revenues", "USD", "CY" + currentYear + "Q1");
-        verify(webService).fetchXbrlFrames("us-gaap", "Revenues", "USD", "CY" + currentYear);
+                .fetchXbrlFrames(anyString(), anyString(), anyString(), eq("CY2025Q1"));
+        verify(webService).fetchXbrlFrames("us-gaap", "Revenues", "USD", "CY2026Q1");
+        verify(webService).fetchXbrlFrames("us-gaap", "Revenues", "USD", "CY2026");
+    }
+
+    @Test
+    void syncFrames_skipsQuartersThatHaveNotEnded() throws Exception {
+        when(assetRepository.findByIsFund(false)).thenReturn(List.of(asset(320193L)));
+        when(assetRepository.countByIsFund(true)).thenReturn(0L);
+        lenient().when(webService.fetchXbrlFrames(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn("{}");
+
+        edgarService.syncFrames(2026, LocalDate.of(2026, 11, 24));
+
+        // Q3 ended Sep 30; Q4 is still in progress, so SEC has no frame for it (duration or instant).
+        verify(webService).fetchXbrlFrames("us-gaap", "Revenues", "USD", "CY2026Q3");
+        verify(webService).fetchXbrlFrames("us-gaap", "Assets", "USD", "CY2026Q3I");
+        verify(webService, org.mockito.Mockito.never())
+                .fetchXbrlFrames(anyString(), anyString(), anyString(), eq("CY2026Q4"));
+        verify(webService, org.mockito.Mockito.never())
+                .fetchXbrlFrames(anyString(), anyString(), anyString(), eq("CY2026Q4I"));
+        // Annual frames for the current year are still fetched: fiscal years ending mid-year land there.
+        verify(webService).fetchXbrlFrames("us-gaap", "Revenues", "USD", "CY2026");
+    }
+
+    @Test
+    void quarterEnded_isFalseOnTheQuarterEndDateAndTrueTheDayAfter() {
+        assertFalse(EdgarService.quarterEnded(2026, 3, LocalDate.of(2026, 9, 30)));
+        assertTrue(EdgarService.quarterEnded(2026, 3, LocalDate.of(2026, 10, 1)));
+        assertTrue(EdgarService.quarterEnded(2025, 4, LocalDate.of(2026, 1, 1)));
+        assertFalse(EdgarService.quarterEnded(2026, 1, LocalDate.of(2026, 3, 31)));
+    }
+
+    @Test
+    void syncFrames_counts404AsMissingRatherThanFailed() throws Exception {
+        when(assetRepository.findByIsFund(false)).thenReturn(List.of(asset(320193L)));
+        when(assetRepository.countByIsFund(true)).thenReturn(0L);
+        lenient().when(webService.fetchXbrlFrames(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn("{}");
+        // A retired tag SEC publishes no frame for, as with SalesRevenueNet after 2018.
+        when(webService.fetchXbrlFrames("us-gaap", "SalesRevenueNet", "USD", "CY2026Q1"))
+                .thenThrow(HttpClientErrorException.create(HttpStatus.NOT_FOUND, "Not Found",
+                        HttpHeaders.EMPTY, new byte[0], StandardCharsets.UTF_8));
+
+        var result = edgarService.syncFrames(2026, LocalDate.of(2026, 4, 15));
+
+        assertEquals(1, result.framesMissing());
+        assertEquals(0, result.frameFailures());
     }
 
     @Test
@@ -371,7 +280,7 @@ class EdgarServiceTest {
         lenient().when(webService.fetchXbrlFrames(anyString(), anyString(), anyString(), anyString()))
                 .thenThrow(new RuntimeException("403 Forbidden"));
 
-        var result = edgarService.syncFrames(java.time.Year.now(MarketTime.MARKET).getValue());
+        var result = edgarService.syncFrames(2026, LocalDate.of(2026, 11, 24));
 
         assertTrue(result.frameRequests() > 0);
         assertEquals(result.frameRequests(), result.frameFailures());

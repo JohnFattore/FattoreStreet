@@ -55,6 +55,18 @@ class DailyPriceRepositoryTest {
     }
 
     @Test
+    void findLatestTradeDate_isNewestAcrossTickers() {
+        assertEquals(Optional.of(TUESDAY), repository.findLatestTradeDate());
+    }
+
+    @Test
+    void findLatestTradeDate_emptyTableIsEmpty() {
+        repository.deleteAll();
+
+        assertTrue(repository.findLatestTradeDate().isEmpty());
+    }
+
+    @Test
     void findTickersWithUnadjustedPrices_onlyNullAdjustedClose() {
         assertEquals(List.of("AAPL"), repository.findTickersWithUnadjustedPrices());
     }

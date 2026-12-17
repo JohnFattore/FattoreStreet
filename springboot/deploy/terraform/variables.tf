@@ -21,8 +21,9 @@ variable "vpc_id" {
 variable "public_subnet_ids" {
   description = <<-EOT
     Public subnet ids for the Fargate task. Public + assign_public_ip lets the task pull the image
-    from ECR and download from iextrading.com WITHOUT a NAT gateway (a NAT would cost ~$32/mo and
-    erase the savings). Use subnets in the same AZ(s) as the EC2 instance to keep DB latency low.
+    from ECR and download IEX HIST files from iex.storage.googleapis.com WITHOUT a NAT gateway (a
+    NAT would cost ~$32/mo and erase the savings). Use subnets in the same AZ(s) as the EC2 instance
+    to keep DB latency low.
   EOT
   type        = list(string)
 }
@@ -372,16 +373,6 @@ variable "asset_load_task_memory" {
   EOT
   type        = number
   default     = 4096
-}
-
-variable "asset_load_overwrite_existing" {
-  description = <<-EOT
-    Overwrite ETF identities that are already resolved rather than only filling gaps
-    (ASSET_LOAD_OVERWRITE_EXISTING). The scheduled run leaves resolved identities alone; flip it
-    in an `aws ecs run-task` override to re-resolve everything.
-  EOT
-  type        = bool
-  default     = false
 }
 
 variable "asset_load_schedule_expression" {

@@ -1,6 +1,8 @@
 package com.fattorestreet.sec_api.marketdata;
 
+import java.time.LocalDate;
 import java.util.Map;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,9 +13,12 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.fattorestreet.sec_api.corporateaction.PriceAdjustmentService;
+import com.fattorestreet.sec_api.repository.DailyPriceRepository;
+import com.fattorestreet.sec_api.util.MarketTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -26,6 +31,9 @@ class HistLoadRunnerTest {
 
     @Mock
     private PriceAdjustmentService priceAdjustmentService;
+
+    @Mock
+    private DailyPriceRepository dailyPriceRepository;
 
     @Mock
     private ConfigurableApplicationContext context;
@@ -42,10 +50,17 @@ class HistLoadRunnerTest {
 
     @BeforeEach
     void setUp() {
-        runner = new HistLoadRunner(iexHistService, priceAdjustmentService, context);
+        runner = new HistLoadRunner(iexHistService, priceAdjustmentService, dailyPriceRepository, context);
         ReflectionTestUtils.setField(runner, "days", 20);
         ReflectionTestUtils.setField(runner, "adjustEnabled", true);
         ReflectionTestUtils.setField(runner, "equityOnly", false);
+        // Fresh prices by default; the staleness tests override this. Lenient because the
+        // early-exit tests never reach the freshness check.
+        lenient().when(dailyPriceRepository.findLatestTradeDate()).thenReturn(Optional.of(today().minusDays(1)));
+    }
+
+    private static LocalDate today() {
+        return LocalDate.now(MarketTime.MARKET);
     }
 
     private void stubSuccessfulLoad() throws Exception {
@@ -131,5 +146,50 @@ class HistLoadRunnerTest {
 
         assertEquals(0, runner.runLoad());
         verify(priceAdjustmentService, never()).adjustAllTickers(any());
+    }
+
+    @Test
+    void returnsOneWhenPricesAreStaleButStillAdjusts() throws Exception {
+        // Nothing new loaded for a week: every unloaded day answered "not available".
+        when(iexHistService.loadHistData(20)).thenReturn(
+                Map.of("processed", 0, "skipped", 15, "notAvailable", 5, "errors", 0));
+        stubSuccessfulAdjustment();
+        when(dailyPriceRepository.findLatestTradeDate())
+                .thenReturn(Optional.of(today().minusDays(HistLoadRunner.MAX_PRICE_AGE_DAYS + 1)));
+
+        assertEquals(1, runner.runLoad());
+        verify(priceAdjustmentService).adjustAllTickers(ALL_TICKERS);
+    }
+
+    @Test
+    void returnsZeroAtTheStalenessLimit() throws Exception {
+        // A long weekend plus the not-yet-published previous day is normal, not an alert.
+        when(iexHistService.loadHistData(20)).thenReturn(
+                Map.of("processed", 0, "skipped", 19, "notAvailable", 1, "errors", 0));
+        stubSuccessfulAdjustment();
+        when(dailyPriceRepository.findLatestTradeDate())
+                .thenReturn(Optional.of(today().minusDays(HistLoadRunner.MAX_PRICE_AGE_DAYS)));
+
+        assertEquals(0, runner.runLoad());
+    }
+
+    @Test
+    void returnsOneWhenNoPricesStored() throws Exception {
+        when(iexHistService.loadHistData(20)).thenReturn(
+                Map.of("processed", 0, "skipped", 0, "notAvailable", 20, "errors", 0));
+        stubSuccessfulAdjustment();
+        when(dailyPriceRepository.findLatestTradeDate()).thenReturn(Optional.empty());
+
+        assertEquals(1, runner.runLoad());
+    }
+
+    @Test
+    void stalenessIsCheckedEvenWhenAdjustmentDisabled() throws Exception {
+        stubSuccessfulLoad();
+        ReflectionTestUtils.setField(runner, "adjustEnabled", false);
+        when(dailyPriceRepository.findLatestTradeDate())
+                .thenReturn(Optional.of(today().minusDays(HistLoadRunner.MAX_PRICE_AGE_DAYS + 1)));
+
+        assertEquals(1, runner.runLoad());
     }
 }

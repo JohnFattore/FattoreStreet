@@ -27,6 +27,7 @@ All protected endpoints require a valid JWT Access Token in the header:
 | `POST` | `/users/api/users/` | Register a new user. The password must be at least 8 characters and not on Django's common-password list; otherwise `400` with messages under `password`. |
 | `POST` | `/users/api/token/` | Login - Obtain Access and Refresh tokens. |
 | `POST` | `/users/api/token/refresh/` | Refresh an expired Access token. |
+| `GET` | `/users/api/me/` | Retrieve the authenticated user's profile (`{id, username, email, is_staff}`). |
 
 ## 📈 Portfolio (Assets)
 
@@ -38,11 +39,11 @@ Management of financial assets and retrieving market data.
 | `POST` | `/portfolio/api/assets/` | Track a new asset. |
 | `GET` | `/portfolio/api/assets/<id>/` | Retrieve details of a specific asset. |
 | `DELETE` | `/portfolio/api/assets/<id>/` | Remove an asset from portfolio. |
-| `GET` | `/portfolio/api/asset-info/` | Fetch live metadata for a ticker (e.g., name, sector). |
+| `GET` | `/portfolio/api/asset-info/` | Fetch live metadata for a comma-separated list of tickers (max 25 per request). Public; rate-limited per IP (`QUOTE_THROTTLE_RATE`, default `30/min`). |
 | `GET` | `/portfolio/api/asset-prices/` | Get historical adjusted-close price data for charting (yfinance). |
 | `GET` | `/portfolio/api/asset-dividends/` | Get historical dividend events per ticker from yfinance. |
 | `GET` | `/portfolio/api/asset-splits/` | Get historical split events per ticker from yfinance. |
-| `GET` | `/portfolio/api/quote/` | Get the latest price quote. |
+| `GET` | `/portfolio/api/quote/` | Get the latest price quote. Public; rate-limited per IP (`QUOTE_THROTTLE_RATE`, default `30/min`). |
 
 ## 🍽 Restaurants (Reviews)
 
@@ -51,10 +52,10 @@ Social feature for reviewing and sharing restaurant experiences.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/restaurants/api/restaurant-list/` | List restaurants filtered by `state` and `city`. Public and read-only. |
-| `GET` | `/restaurants/api/review-list/` | List all reviews. |
-| `POST` | `/restaurants/api/review-create/` | Submit a new review. |
-| `GET` | `/restaurants/api/review/<id>/` | View a specific review. |
-| `PUT` | `/restaurants/api/review-update/<id>/` | Edit an existing review. |
+| `GET` | `/restaurants/api/review-list/` | List the logged-in user's own reviews. |
+| `POST` | `/restaurants/api/review-create/` | Submit a new review. Body: `restaurant`, `rating`, `comment`; the owner is the logged-in user (`user` is read-only). One review per restaurant per user. |
+| `GET`, `DELETE` | `/restaurants/api/review/<id>/` | View or delete one of your own reviews. |
+| `PUT`, `PATCH` | `/restaurants/api/review-update/<id>/` | Edit one of your own reviews. The owner can't be changed. |
 | `GET` | `/restaurants/api/restaurant-recommend/` | Get recommendations based on user history. |
 
 ## 🤖 Chatbot
@@ -88,6 +89,20 @@ Public blog posts (no authentication required).
 | `GET` | `/blog/api/posts/` | List published blog posts (supports `search`, `category`, `exclude_category`, `tag`, `page`, `page_size`). |
 | `GET` | `/blog/api/posts/<slug>/` | Retrieve a single published blog post by slug. |
 | `GET` | `/blog/api/categories/` | List blog categories. |
+
+## 📊 Monitoring (Staff Only)
+
+All monitoring endpoints require an authenticated user with `is_staff=True` (`IsAdminUser`). Unauthenticated requests return `401`; signed-in non-staff users receive `403`. CloudWatch errors return `503` (`monitoring_unavailable`) and Logs Insights queries exceeding the 10-second poll budget return `504` (`monitoring_query_timeout`).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/monitoring/api/sources/` | List allowlisted CloudWatch log sources (`{sources: [{key, label, log_group, category}]}`). |
+| `GET` | `/monitoring/api/logs/` | Fetch and filter log events via CloudWatch `FilterLogEvents`. Query params: `source` (required allowlisted key), `start` (ISO datetime), `end` (ISO datetime), `q` (search text), `level` (`ERROR`, `WARN`, `INFO`, `DEBUG`), `next_token`, `limit` (1–500, default 200). Returns `{source, log_group, events: [{event_id, timestamp, timestamp_ms, log_stream, level, message}], next_token}`. |
+| `GET` | `/monitoring/api/summary/` | Error and warning counts per allowlisted service/job over the last `hours` (1–168, default 24) via CloudWatch Logs Insights, cached 60s. Returns `{hours, totals: [{source, label, category, error_count, warn_count}], buckets: [{bucket, error_count, warn_count}]}`. |
+| `GET` | `/monitoring/api/traffic/` | Nginx request volume, 4xx/5xx counts, hourly buckets, top 5xx paths, and a breakdown of 4xx responses on the platform's own API routes (`/django/` and `/springboot/` prefixes) over `hours` (1–168, default 24) via Logs Insights on `nginx-logs`, cached 60s. Returns `{hours, total_requests, total_4xx, total_5xx, api_4xx: {total, unauthorized, forbidden, not_found, other}, non_api_4xx, buckets, top_5xx_paths, top_api_4xx_paths}`; `non_api_4xx` is the remaining 4xx traffic, mostly bots probing paths the app never served. |
+| `GET` | `/monitoring/api/jobs/` | Latest run status, exit code, duration, and staleness flag for each of the five scheduled Fargate tasks (`hist-load`, `index-load`, `fundamentals-load`, `validate-prices`, `asset-load`), cached 60s. Returns `{jobs: [{key, label, schedule, expected_interval_hours, stale_after_hours, last_run_at, last_success_at, duration_seconds, exit_code, status, is_stale, stopped_reason, task_arn}]}`. |
+| `GET` | `/monitoring/api/metrics/` | EC2 host CPU (`AWS/EC2`), memory, and disk utilization (`CWAgent` for `/` and `/mnt/ebs`) over `hours` (1–168, default 24) for `MONITORING_INSTANCE_ID`, cached 60s. Returns `{hours, instance_id, configured, latest, series}`. |
+| `GET` | `/monitoring/api/user-activity/` | Per-user Django API request counts, 4xx/5xx error counts, feature-area breakdowns, and last-seen timestamps over `hours` (1–168, default 24) via Logs Insights on `/fattorestreet/django`, cached 60s (monitoring routes excluded; unauthenticated requests and requests with expired or invalid JWTs are counted separately under `anonymous_requests`). Returns `{hours, active_users, total_requests, authenticated_requests, anonymous_requests, users: [{username, is_staff, request_count, status_4xx, status_5xx, last_seen, last_seen_ms, top_app, apps: [{app, request_count}]}]}`. |
 | `GET` | `/blog/api/tags/` | List blog tags. |
 
 ---
@@ -286,7 +301,7 @@ through `aws ecs run-task` with a container environment override -- the runbook 
 
 | Retired route | Replacement |
 |---------------|-------------|
-| `GET /admin/asset-load` | `asset-load`, monthly. Loads the SEC ticker universe (`company_tickers.json` + `company_tickers_mf.json`) into `Asset`/`Listing`, then enriches ETF series/class identity. `ASSET_LOAD_OVERWRITE_EXISTING=true` re-resolves already-resolved identities. |
+| `GET /admin/asset-load` | `asset-load`, monthly. Loads the SEC ticker universe (`company_tickers.json` + `company_tickers_mf.json`) into `Asset`/`Listing`, then enriches ETF series/class identity. Every run re-checks each fund's identity against SEC and saves only the ones that changed. |
 | `GET /admin/sync-frames` | `fundamentals-load`, daily. Syncs XBRL frames into `Quarter` rows over a recent year window (`FUNDAMENTALS_LOAD_YEARS_BACK`); set `FUNDAMENTALS_LOAD_START_YEAR=2009` for a full-history backfill. |
 | `GET /admin/load-hist` | `hist-load`, daily. Downloads IEX HIST TOPS PCAPs and inserts raw OHLCV. `HIST_LOAD_DAYS` sets the window. |
 | `GET /admin/adjust-prices` | `hist-load`'s adjustment phase, which runs after every price load (`HIST_LOAD_ADJUST_ENABLED`). No separate job: it already recomputes the full adjusted series for every ticker it touches. See "Corporate-action detection and price adjustment" below. |

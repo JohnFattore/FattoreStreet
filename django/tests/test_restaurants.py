@@ -78,6 +78,14 @@ class ReviewCreateTest(BaseAPITestCase):
         self.assertEqual(review.user, self.user)
         self.assertEqual(review.restaurant, self.restaurant)
 
+    def test_create_ignores_user_in_payload(self):
+        other_user = User.objects.create_user(username='otheruser', password='pass')
+        self.authenticate_client()
+        data = {'restaurant': self.restaurant.id, 'user': other_user.id, 'rating': '4.0'}
+        response = self.client.post(self.url, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Review.objects.get().user, self.user)
+
     def test_create_review_unauthenticated(self):
         self.unauthenticate_client()
         data = {
@@ -135,6 +143,10 @@ class ReviewListTest(BaseAPITestCase):
         response = self.client.get(self.url)
         self.assertEqual(len(response.data), 1)
 
+    def test_list_unauthenticated(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
 
 class ReviewDeleteTest(BaseAPITestCase):
     """Tests for deleting reviews (ownership enforced)."""
@@ -167,6 +179,11 @@ class ReviewDeleteTest(BaseAPITestCase):
         self.assertIn(response.status_code, [status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND])
         self.assertEqual(Review.objects.filter(user=other_user).count(), 1)
 
+    def test_retrieve_and_delete_unauthenticated(self):
+        self.assertEqual(self.client.get(self.url).status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(self.client.delete(self.url).status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(Review.objects.count(), 1)
+
 
 class ReviewUpdateTest(BaseAPITestCase):
     """Tests for updating reviews (ownership enforced)."""
@@ -193,3 +210,43 @@ class ReviewUpdateTest(BaseAPITestCase):
         data = {'rating': '1.0', 'comment': 'Hacked', 'restaurant': self.restaurant.id}
         response = self.client.put(url, data, format='json')
         self.assertIn(response.status_code, [status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND])
+
+    def test_owner_can_put_own_review(self):
+        self.authenticate_client()
+        data = {'restaurant': self.restaurant.id, 'rating': '4.5', 'comment': 'Better'}
+        response = self.client.put(self.url, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.review.refresh_from_db()
+        self.assertEqual(str(self.review.rating), '4.5')
+        self.assertEqual(self.review.comment, 'Better')
+
+    def test_owner_can_patch_without_restaurant(self):
+        self.authenticate_client()
+        response = self.client.patch(self.url, {'rating': '4.0'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.review.refresh_from_db()
+        self.assertEqual(str(self.review.rating), '4.0')
+
+    def test_update_cannot_reassign_user(self):
+        other_user = User.objects.create_user(username='otheruser', password='pass')
+        self.authenticate_client()
+        data = {'user': other_user.id, 'restaurant': self.restaurant.id, 'rating': '1.0', 'comment': 'x'}
+        response = self.client.put(self.url, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.user, self.user)
+
+    def test_update_to_already_reviewed_restaurant_rejected(self):
+        other_restaurant = Restaurant.objects.create(
+            yelp_id='xyz789', name='Other Place', address='789 Elm St',
+            state='TN', city='Nashville', categories='Food', stars=3.0, review_count=2,
+        )
+        Review.objects.create(restaurant=other_restaurant, user=self.user, rating='2.0')
+        self.authenticate_client()
+        response = self.client.patch(self.url, {'restaurant': other_restaurant.id}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("already reviewed", str(response.data).lower())
+
+    def test_update_unauthenticated(self):
+        response = self.client.patch(self.url, {'rating': '1.0'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)

@@ -1,5 +1,6 @@
 package com.fattorestreet.sec_api.economic;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -8,8 +9,9 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import com.fattorestreet.sec_api.config.CacheConfig;
@@ -22,20 +24,35 @@ public class FredService {
 
     private static final String OBSERVATIONS_URL = "https://api.stlouisfed.org/fred/series/observations";
 
-    private final RestTemplate restTemplate;
+    private final RestClient restClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final String apiKey;
 
     public record FredObservation(LocalDate date, double value) {
     }
 
+    /**
+     * Timeouts bound each FRED call, so a hung upstream fails the public {@code /fred-data} request
+     * instead of holding its servlet thread indefinitely.
+     */
     @Autowired
-    public FredService(@Value("${fred.api-key}") String apiKey) {
-        this(new RestTemplate(), apiKey);
+    public FredService(
+            @Value("${fred.api-key}") String apiKey,
+            @Value("${fred.http.connect-timeout:5s}") Duration connectTimeout,
+            @Value("${fred.http.read-timeout:15s}") Duration readTimeout) {
+        this(RestClient.builder().requestFactory(fredRequestFactory(connectTimeout, readTimeout)), apiKey);
     }
 
-    FredService(RestTemplate restTemplate, String apiKey) {
-        this.restTemplate = restTemplate;
+    static SimpleClientHttpRequestFactory fredRequestFactory(Duration connectTimeout, Duration readTimeout) {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(connectTimeout);
+        requestFactory.setReadTimeout(readTimeout);
+        return requestFactory;
+    }
+
+    /** Takes the builder so tests can bind a {@code MockRestServiceServer} to it before it is built. */
+    FredService(RestClient.Builder restClientBuilder, String apiKey) {
+        this.restClient = restClientBuilder.build();
         this.apiKey = apiKey;
     }
 
@@ -56,7 +73,7 @@ public class FredService {
         if (computeYoy) {
             builder.queryParam("units", "pc1");
         }
-        String body = restTemplate.getForObject(builder.toUriString(), String.class);
+        String body = restClient.get().uri(builder.toUriString()).retrieve().body(String.class);
 
         return parseObservations(body);
     }

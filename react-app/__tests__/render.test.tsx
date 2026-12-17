@@ -13,6 +13,12 @@ import App from "../src/App.tsx";
 import Visualizer from "../src/pages/Visualizer.tsx";
 import EconomicIndicators from "../src/pages/EconomicIndicators.tsx";
 import { renderWithProviders } from "./testutils";
+import { http } from "msw";
+import { server } from "./mocks/server";
+
+const djangoBaseUrl = (import.meta.env.VITE_APP_DJANGO_URL || "").endsWith("/")
+  ? import.meta.env.VITE_APP_DJANGO_URL
+  : `${import.meta.env.VITE_APP_DJANGO_URL}/`;
 
 const authenticatedState = {
   user: { access: "fake-token", refresh: "fake-refresh", username: "testUser" },
@@ -64,6 +70,28 @@ describe("Visualizer", () => {
   it("renders the comparison heading", async () => {
     renderWithProviders(<Visualizer />, { preloadedState: authenticatedState });
     expect(await screen.findByText("Assets vs S&P 500")).toBeInTheDocument();
+  });
+
+  it("shows an asset-info error once instead of refetching in a loop", async () => {
+    let calls = 0;
+    server.use(
+      http.get(`${djangoBaseUrl}portfolio/api/asset-info/`, () => {
+        calls += 1;
+        return Response.json(
+          { tickers: "Asset info unavailable." },
+          { status: 400 },
+        );
+      }),
+    );
+    renderWithProviders(<Visualizer />, { preloadedState: authenticatedState });
+
+    expect(
+      await screen.findByText(/Asset info unavailable\./),
+    ).toBeInTheDocument();
+    // Give any remount-triggered refetches time to fire before counting
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(calls).toBe(1);
+    expect(screen.queryByText("Assets vs S&P 500")).not.toBeInTheDocument();
   });
 });
 

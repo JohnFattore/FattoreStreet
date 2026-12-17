@@ -7,7 +7,11 @@ import { http, delay } from "msw";
 import AccountList from "../src/components/AccountList";
 import AssetTable from "../src/components/AssetTable";
 import AssetTickerTable from "../src/components/AssetTickerTable";
-import { renderWithProviders } from "./testutils";
+import { createTestStore, renderWithProviders } from "./testutils";
+import {
+  ASSET_INFO_BATCH_SIZE,
+  djangoApi,
+} from "../src/functions/api/djangoApi";
 import { server } from "./mocks/server";
 
 const djangoBaseUrl = (import.meta.env.VITE_APP_DJANGO_URL || "").endsWith("/")
@@ -110,5 +114,68 @@ describe("AssetTickerTable", () => {
 
     expect(await screen.findByText("$3,000.00")).toBeInTheDocument();
     expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+  });
+});
+
+describe("getAssetInfos batching", () => {
+  const rawEquity = (ticker: string) => ({
+    ticker,
+    short_name: ticker,
+    long_name: ticker,
+    type: "EQUITY",
+    current_price: 10,
+    percent_change_daily: 0,
+  });
+
+  it("splits tickers past the server cap into batches and merges the results", async () => {
+    const requested: string[][] = [];
+    server.use(
+      http.get(`${portfolioApiBaseUrl}asset-info/`, ({ request }) => {
+        const tickers = (
+          new URL(request.url).searchParams.get("tickers") ?? ""
+        ).split(",");
+        requested.push(tickers);
+        return Response.json({ data: tickers.map(rawEquity), errors: [] });
+      }),
+    );
+    const tickers = Array.from({ length: 34 }, (_, i) => `T${i}`);
+    const store = createTestStore();
+
+    const result = await store.dispatch(
+      djangoApi.endpoints.getAssetInfos.initiate([...tickers, "T0"]),
+    );
+
+    expect(requested.map((batch) => batch.length)).toEqual([
+      ASSET_INFO_BATCH_SIZE,
+      34 - ASSET_INFO_BATCH_SIZE,
+    ]);
+    expect(Object.keys(result.data ?? {}).sort()).toEqual([...tickers].sort());
+  });
+
+  it("fails the whole query when any batch fails", async () => {
+    server.use(
+      http.get(`${portfolioApiBaseUrl}asset-info/`, ({ request }) => {
+        const tickers = (
+          new URL(request.url).searchParams.get("tickers") ?? ""
+        ).split(",");
+        if (tickers.includes("T30")) {
+          return Response.json(
+            { tickers: "Quote unavailable" },
+            { status: 400 },
+          );
+        }
+        return Response.json({ data: tickers.map(rawEquity), errors: [] });
+      }),
+    );
+    const store = createTestStore();
+
+    const result = await store.dispatch(
+      djangoApi.endpoints.getAssetInfos.initiate(
+        Array.from({ length: 34 }, (_, i) => `T${i}`),
+      ),
+    );
+
+    expect(result.data).toBeUndefined();
+    expect(result.error).toMatchObject({ status: 400 });
   });
 });

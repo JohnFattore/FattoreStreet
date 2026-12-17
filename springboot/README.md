@@ -11,7 +11,7 @@ A Spring Boot 3.4 microservice providing SEC EDGAR financial data for all public
 - Calculates financial ratios (net margin, gross margin, ROA, debt-to-assets)
 - Ticker/CIK mapping from SEC ticker endpoints (including SEC mutual fund ticker index for ETF/fund coverage)
 - Downloads and parses IEX HIST TOPS pcap/pcapng files into daily OHLCV prices (built-in binary parser, no external dependencies)
-- Detects stock splits and dividends from SEC EDGAR `EntityCommonStockSharesOutstanding` and `CommonStockDividendsPerShareDeclared`
+- Detects stock splits and dividends from SEC EDGAR `EntityCommonStockSharesOutstanding`, `StockholdersEquityNoteStockSplitConversionRatio1` and `CommonStockDividendsPerShareDeclared`
 - Normalizes SEC dividend facts into quarterly payouts (handles cumulative YTD reporting and fiscal-Q4 edge cases)
 - Derives dividend ex-dates from SEC 8-K record-date disclosures and settlement-regime logic (T+3 before 2017-09-05, T+2 through 2024-05-27, T+1 after)
 - Applies cumulative backward price adjustment factors for split/dividend-adjusted OHLCV (decoupled from IEX load — runs as a separate process)
@@ -31,7 +31,7 @@ Application code under `com.fattorestreet.sec_api`: `client` (SEC HTTP / `WebSer
 - Spring Data JPA + Hibernate (PostgreSQL)
 - **Hibernate Envers** — all JPA entities are audited (`@Audited`). Hibernate creates a `revinfo` table and per-entity `*_AUD` tables (for example `assets_AUD`, `daily_prices_AUD`). Expect **large** audit table growth on high-churn data, especially `daily_prices` ingests; plan disk and retention accordingly. The inverse `Asset.listings` collection is `@NotAudited` so listing history is tracked only via `listings_AUD`.
 - Spring Security for the filter chain only (CORS, CSRF-disable, stateless sessions). **No route is authenticated** and the service verifies no tokens: the JWT resource server went with the `/admin/**` routes, and with it Spring Boot's dependency on Django's `SECRET_KEY`
-- Spring `RestTemplate`-based SEC client (`WebService` in `client` package)
+- Spring `RestClient`-based SEC client (`WebService` in `client` package)
 - Bean Validation (`spring-boot-starter-validation`)
 - Spring Cache over Redis (`spring-boot-starter-cache` + `spring-boot-starter-data-redis`, Lettuce) for upstream API responses. Values are stored as JSON, and cache errors are logged and fall through to the upstream (`config/CacheConfig`)
 - Custom pcap/pcapng + IEX-TP binary parser using `ByteBuffer` for HIST TOPS trade extraction
@@ -85,7 +85,6 @@ Before adding or changing any external data source:
 | `FUNDAMENTALS_LOAD_START_YEAR` | `0` (derive from years-back) | Explicit first year for the fundamentals load, clamped to 2009. Set to `2009` for a one-off full backfill |
 | `DJANGO_PORTFOLIO_BASE_URL` | `http://localhost:8000/portfolio` | Base URL for Django portfolio API used by diagnostics-only yfinance validation |
 | `APP_RUN_MODE` | `server` | Which one-shot job to run instead of serving the API: `hist-load`, `index-load`, `fundamentals-load`, `asset-load`, `validate-prices`. See "Run modes" below |
-| `ASSET_LOAD_OVERWRITE_EXISTING` | `false` | When `true`, the asset load re-resolves ETF identities that are already resolved rather than only filling gaps |
 | `VALIDATE_PRICES_INDEX_CODE` | `FAT1000` | Index whose members the weekly adjusted-price validation checks |
 | `VALIDATE_PRICES_MIN_DATE` | `2016-01-01` | Start of the validation comparison window |
 | `VALIDATE_PRICES_SNS_TOPIC_ARN` | (empty) | SNS topic the validation report is published to; empty logs the report instead |
@@ -97,6 +96,8 @@ Before adding or changing any external data source:
 | `SEC_HTTP_MIN_INTERVAL_MS` | `250` | Minimum delay between SEC requests to reduce throttling |
 | `FRED_API_KEY` | (empty) | FRED API key for the public `POST /fred-data` economic data endpoint |
 | `FRED_CACHE_TTL` | `24h` | How long a FRED series stays cached in Redis (Spring `Duration`, e.g. `6h`) |
+| `FRED_HTTP_CONNECT_TIMEOUT` | `5s` | Connect timeout for each FRED API call (Spring `Duration`) |
+| `FRED_HTTP_READ_TIMEOUT` | `15s` | Read timeout for each FRED API call; a stalled FRED response fails the `/fred-data` request instead of hanging it |
 | `REDIS_URL` | `redis://localhost:6379` | Redis for the response cache, the same key and instance Django uses. Only server mode uses it, and an unreachable Redis only means uncached responses, so local runs and the Fargate jobs work without one |
 
 ### Run Locally
@@ -213,10 +214,15 @@ period), so full history is thousands of multi-megabyte requests almost entirely
 filings; two calendar years absorbs amendments and late filers, and the upsert key makes restating a
 year overwrite in place. Set `FUNDAMENTALS_LOAD_START_YEAR=2009` for a one-off backfill.
 
-The runner exits `1` only when *every* frame request failed — the signature of a missing
-`SEC_CONTACT_EMAIL` (403 "Undeclared Automated Tool" on all of them), which would otherwise persist
-nothing and still report success. Partial failures exit `0`, since SEC legitimately 404s
-concept/period combinations nobody tagged.
+Quarterly frames are requested only for calendar quarters that have already ended (SEC has no frame
+for a quarter in progress). A 404 counts as `framesMissing`, logged at DEBUG, not as a failure: SEC
+publishes no frame for a concept/period nobody tagged, which is routine for fallback tags such as
+`SalesRevenueNet` that were retired from us-gaap but are still needed for pre-2018 backfills.
+
+The runner exits `1` only when *no* frame request returned data (every one failed or 404'd): the
+signature of a missing `SEC_CONTACT_EMAIL` (403 "Undeclared Automated Tool" on all of them) or a
+changed frames URL, which would otherwise persist nothing and still report success. Partial
+failures exit `0`.
 
 ### Price Adjustments (Splits & Dividends)
 
@@ -346,10 +352,12 @@ series/class identity. Runs monthly as the `asset-load` task:
 ```bash
 # Load equities/funds from SEC and enrich ETF series/class identity fields
 APP_RUN_MODE=asset-load mvn spring-boot:run
-
-# Overwrite previously resolved ETF identity rows during load
-APP_RUN_MODE=asset-load ASSET_LOAD_OVERWRITE_EXISTING=true mvn spring-boot:run
 ```
+
+Every run reconciles each fund listing's series/class identity against SEC's current fund ticker
+index and saves only the listings whose identity changed. A ticker missing from the index is marked
+`UNRESOLVED` but keeps its stored series/class IDs, so one bad fetch never wipes an identity. If
+the index comes back empty, enrichment fails without touching any fund.
 
 The runner exits `1` if it persisted zero tickers — the signature of a missing `SEC_CONTACT_EMAIL`,
 which earns a 403 "Undeclared Automated Tool" on every request and would otherwise look like a
@@ -383,7 +391,7 @@ Already-summarized filings (by accession number) are skipped on re-runs.
 
 ### FRED Economic Data
 
-Public endpoint (no auth) returning FRED observation series, keyed by series id. Requires `FRED_API_KEY`. Each item may set `computeYoy: true` to request year-over-year percent change (`units=pc1`). Responses are cached in Redis for 24 hours (`FRED_CACHE_TTL`) per series/units combination, under keys `springboot::fred::<SERIES>|<computeYoy>`, so they survive restarts. An empty series is not cached. If Redis is unreachable (2s connect and command timeouts), requests go straight to FRED. Nothing is persisted in the database.
+Public endpoint (no auth) returning FRED observation series, keyed by series id. Requires `FRED_API_KEY`. Each item may set `computeYoy: true` to request year-over-year percent change (`units=pc1`). Responses are cached in Redis for 24 hours (`FRED_CACHE_TTL`) per series/units combination, under keys `springboot::fred::<SERIES>|<computeYoy>`, so they survive restarts. An empty series is not cached. If Redis is unreachable (2s connect and command timeouts), requests go straight to FRED. FRED calls themselves time out after 5s to connect and 15s to read (`FRED_HTTP_CONNECT_TIMEOUT`, `FRED_HTTP_READ_TIMEOUT`), and a timeout returns a 500. Nothing is persisted in the database.
 
 ```bash
 curl -X POST http://localhost:8080/fred-data \

@@ -10,9 +10,19 @@ const restaurantsApiBaseUrl = djangoBaseUrl + "restaurants/api/";
 const changeflowApiBaseUrl = djangoBaseUrl + "changeflow/api/";
 const blogApiBaseUrl = djangoBaseUrl + "blog/api/";
 const chatbotApiBaseUrl = djangoBaseUrl + "chatbot/api/";
+const monitoringApiBaseUrl = djangoBaseUrl + "monitoring/api/";
 
 const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export function makeTestJwt(payload: Record<string, unknown>): string {
+  const encode = (obj: Record<string, unknown>) =>
+    btoa(JSON.stringify(obj))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  return `${encode({ alg: "HS256", typ: "JWT" })}.${encode(payload)}.test-sig`;
+}
 
 // One post per blog list page: a hand-written one for /blog and a Claude-authored
 // learning topic for /blog/llm-notebook, so the category filters are observable.
@@ -388,12 +398,21 @@ export const handlers = [
   }),
 
   http.post(usersApiBaseUrl.concat("token/"), () => {
+    const nowSec = Math.floor(Date.now() / 1000);
     return Response.json(
       {
-        refresh:
-          "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc0MzcyODI2MywiaWF0IjoxNzQzNjQxODYzLCJqdGkiOiJjMzdhYTgwN2EzN2U0NzM1YmEwNjg3ZTU2NTdlOTgwZCIsInVzZXJfaWQiOjR9.0lnm8JXjuQA1g39Sd390WCi7gvLuY-kDeNOdcLcIQzw", // pragma: allowlist secret
-        access:
-          "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoiYWNjZXNzIiwiZXhwIjoxNzQzNjQyMTYzLCJpYXQiOjE3NDM2NDE4NjMsImp0aSI6IjE0Nzc4MDJkNjc4YTQ2OTM5MTMzNmQzMjIzODYxYmFjIiwidXNlcl9pZCI6NH0.1scYah9rH9XcikArJz64MC38VKWIzx0aWv4SdJClxEw", // pragma: allowlist secret
+        refresh: makeTestJwt({
+          token_type: "refresh",
+          exp: nowSec + 86400,
+          iat: nowSec,
+          user_id: 4,
+        }),
+        access: makeTestJwt({
+          token_type: "access",
+          exp: nowSec + 300,
+          iat: nowSec,
+          user_id: 4,
+        }),
       },
       { status: 200 },
     );
@@ -429,10 +448,16 @@ export const handlers = [
   }),
 
   http.post(usersApiBaseUrl.concat("token/refresh/"), () => {
+    const nowSec = Math.floor(Date.now() / 1000);
     return Response.json(
       {
-        access:
-          "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoiYWNjZXNzIiwiZXhwIjoxNzQzNjQyMTYzLCJpYXQiOjE3NDM2NDE4NjMsImp0aSI6IjE0Nzc4MDJkNjc4YTQ2OTM5MTMzNmQzMjIzODYxYmFjIiwidXNlcl9pZCI6NH0.refreshed", // pragma: allowlist secret
+        access: makeTestJwt({
+          token_type: "access",
+          exp: nowSec + 300,
+          iat: nowSec,
+          user_id: 4,
+          jti: "refreshed",
+        }),
       },
       { status: 200 },
     );
@@ -939,6 +964,286 @@ export const handlers = [
         author_username: "spike",
         categories: [{ name: "Investing", slug: "investing" }],
         tags: [{ name: "Bogleheads", slug: "bogleheads" }],
+      },
+      { status: 200 },
+    );
+  }),
+
+  // --- Users & Admin Monitoring (Django) ---
+  http.get(usersApiBaseUrl.concat("me/"), () => {
+    return Response.json(
+      {
+        id: 1,
+        username: "spike",
+        email: "spike@fattorestreet.com",
+        is_staff: true,
+      },
+      { status: 200 },
+    );
+  }),
+
+  http.get(monitoringApiBaseUrl.concat("sources/"), () => {
+    return Response.json(
+      {
+        sources: [
+          {
+            key: "django",
+            label: "Django API",
+            log_group: "/fattorestreet/django",
+            category: "service",
+          },
+          {
+            key: "springboot",
+            label: "Spring Boot SEC Service",
+            log_group: "/fattorestreet/springboot",
+            category: "service",
+          },
+          {
+            key: "nginx",
+            label: "Nginx Reverse Proxy",
+            log_group: "nginx-logs",
+            category: "service",
+          },
+          {
+            key: "hist-load",
+            label: "IEX HIST Daily Load",
+            log_group: "/ecs/fattorestreet-hist-load",
+            category: "job",
+          },
+        ],
+      },
+      { status: 200 },
+    );
+  }),
+
+  http.get(monitoringApiBaseUrl.concat("logs/"), ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    const source = params.get("source") ?? "django";
+    const q = params.get("q") ?? "";
+    const level = params.get("level") ?? "";
+
+    const allEvents = [
+      {
+        event_id: "evt-1",
+        timestamp: "2026-11-21T12:00:00+00:00",
+        timestamp_ms: 1763726400000,
+        log_stream: `${source}-stream-1`,
+        level: "ERROR",
+        message: `2026-11-21 12:00:00 ERROR ${source} Sample error event`,
+      },
+      {
+        event_id: "evt-2",
+        timestamp: "2026-11-21T11:59:00+00:00",
+        timestamp_ms: 1763726340000,
+        log_stream: `${source}-stream-1`,
+        level: "INFO",
+        message: `2026-11-21 11:59:00 INFO ${source} Health check ok`,
+      },
+      {
+        event_id: "evt-3",
+        timestamp: "2026-11-21T11:58:00+00:00",
+        timestamp_ms: 1763726280000,
+        log_stream: `${source}-stream-1`,
+        level: "INFO",
+        message:
+          "2026-11-21 11:58:00 INFO monitoring.requests api_request user=alice user_id=2 method=GET app=portfolio path=/portfolio/api/assets/ status=200 duration_ms=12",
+      },
+    ];
+
+    const filtered = allEvents.filter((e) => {
+      if (level && e.level !== level) return false;
+      if (q && !e.message.toLowerCase().includes(q.toLowerCase())) return false;
+      return true;
+    });
+
+    return Response.json(
+      {
+        source,
+        log_group: `/fattorestreet/${source}`,
+        events: filtered,
+        next_token: "next-page-token-1",
+      },
+      { status: 200 },
+    );
+  }),
+
+  http.get(monitoringApiBaseUrl.concat("summary/"), () => {
+    return Response.json(
+      {
+        hours: 24,
+        totals: [
+          {
+            source: "django",
+            label: "Django API",
+            category: "service",
+            error_count: 2,
+            warn_count: 4,
+          },
+          {
+            source: "springboot",
+            label: "Spring Boot SEC Service",
+            category: "service",
+            error_count: 0,
+            warn_count: 1,
+          },
+        ],
+        buckets: [
+          {
+            bucket: "2026-11-21 12:00:00.000",
+            error_count: 2,
+            warn_count: 5,
+          },
+        ],
+      },
+      { status: 200 },
+    );
+  }),
+
+  http.get(monitoringApiBaseUrl.concat("traffic/"), () => {
+    return Response.json(
+      {
+        hours: 24,
+        total_requests: 1450,
+        total_4xx: 23,
+        total_5xx: 2,
+        api_4xx: {
+          total: 7,
+          unauthorized: 4,
+          forbidden: 1,
+          not_found: 2,
+          other: 0,
+        },
+        non_api_4xx: 16,
+        buckets: [
+          {
+            bucket: "2026-11-21 12:00:00.000",
+            total_requests: 1450,
+            status_4xx: 23,
+            status_5xx: 2,
+          },
+        ],
+        top_5xx_paths: [
+          {
+            method: "POST",
+            path: "/django/chatbot/api/conversations/",
+            status: 503,
+            error_count: 2,
+          },
+        ],
+        top_api_4xx_paths: [
+          {
+            method: "GET",
+            path: "/django/portfolio/api/assets/",
+            status: 401,
+            error_count: 4,
+          },
+        ],
+      },
+      { status: 200 },
+    );
+  }),
+
+  http.get(monitoringApiBaseUrl.concat("jobs/"), () => {
+    return Response.json(
+      {
+        jobs: [
+          {
+            key: "hist-load",
+            label: "IEX HIST Daily Load",
+            schedule: "Daily 02:00 ET",
+            expected_interval_hours: 24,
+            stale_after_hours: 36,
+            last_run_at: "2026-11-21T07:12:00+00:00",
+            last_success_at: "2026-11-21T07:12:00+00:00",
+            duration_seconds: 720,
+            exit_code: 0,
+            status: "SUCCESS",
+            is_stale: false,
+            stopped_reason: "Essential container in task exited",
+            task_arn: "arn:aws:ecs:us-east-1:123456789012:task/hist/1",
+          },
+          {
+            key: "index-load",
+            label: "Index Metrics & Rebuild",
+            schedule: "Daily 09:30 ET",
+            expected_interval_hours: 24,
+            stale_after_hours: 36,
+            last_run_at: "2026-11-18T14:35:00+00:00",
+            last_success_at: "2026-11-18T14:35:00+00:00",
+            duration_seconds: 310,
+            exit_code: 1,
+            status: "FAILED",
+            is_stale: true,
+            stopped_reason: "Container exited with non-zero status",
+            task_arn: "arn:aws:ecs:us-east-1:123456789012:task/index/1",
+          },
+        ],
+      },
+      { status: 200 },
+    );
+  }),
+
+  http.get(monitoringApiBaseUrl.concat("metrics/"), () => {
+    return Response.json(
+      {
+        hours: 24,
+        instance_id: "i-0123456789abcdef0",
+        configured: true,
+        latest: {
+          cpu_percent: 12.4,
+          mem_used_percent: 58.2,
+          disk_root_percent: 39.5,
+          disk_ebs_percent: 48.1,
+        },
+        series: [
+          {
+            timestamp: "2026-11-21T12:00:00+00:00",
+            cpu_percent: 12.4,
+            mem_used_percent: 58.2,
+            disk_root_percent: 39.5,
+            disk_ebs_percent: 48.1,
+          },
+        ],
+      },
+      { status: 200 },
+    );
+  }),
+
+  http.get(monitoringApiBaseUrl.concat("user-activity/"), () => {
+    return Response.json(
+      {
+        hours: 24,
+        active_users: 2,
+        total_requests: 74,
+        authenticated_requests: 54,
+        anonymous_requests: 20,
+        users: [
+          {
+            username: "alice",
+            is_staff: false,
+            request_count: 42,
+            status_4xx: 1,
+            status_5xx: 0,
+            last_seen: "2026-11-21T12:30:00+00:00",
+            last_seen_ms: 1763728200000,
+            top_app: "portfolio",
+            apps: [
+              { app: "portfolio", request_count: 30 },
+              { app: "chatbot", request_count: 12 },
+            ],
+          },
+          {
+            username: "spike",
+            is_staff: true,
+            request_count: 12,
+            status_4xx: 0,
+            status_5xx: 0,
+            last_seen: "2026-11-21T12:00:00+00:00",
+            last_seen_ms: 1763726400000,
+            top_app: "users",
+            apps: [{ app: "users", request_count: 12 }],
+          },
+        ],
       },
       { status: 200 },
     );

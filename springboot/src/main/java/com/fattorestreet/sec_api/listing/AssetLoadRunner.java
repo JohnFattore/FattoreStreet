@@ -4,7 +4,6 @@ import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.SpringApplication;
@@ -32,9 +31,10 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
  * <p>Exit codes (surfaced as the container exit code): {@code 0} on completion, {@code 1} when the
  * load throws or when it loaded zero tickers. That last guard matters because the SEC answers 403
  * "Undeclared Automated Tool" to a request with no {@code SEC_CONTACT_EMAIL} in its User-Agent;
- * without the check a misconfigured task would persist nothing and still report success. ETF
- * identity enrichment failures are <em>not</em> fatal on their own -- the tickers are already
- * persisted by then and the next run retries the enrichment.
+ * without the check a misconfigured task would persist nothing and still report success. An ETF
+ * identity enrichment failure also exits {@code 1}, including an SEC fund index that parses to no
+ * rows, so the alert fires; the tickers are already persisted by then, enrichment leaves fund
+ * identities untouched on failure, and the next run retries it.
  */
 @Component
 @ConditionalOnProperty(name = "app.run-mode", havingValue = "asset-load")
@@ -45,10 +45,6 @@ public class AssetLoadRunner implements ApplicationRunner {
     private final SecTickerLoadService secTickerLoadService;
     private final EtfIdentityService etfIdentityService;
     private final ConfigurableApplicationContext context;
-
-    /** Overwrite ETF identities that are already resolved, rather than filling only the gaps. */
-    @Value("${app.asset-load.overwrite-existing:false}")
-    private boolean overwriteExisting;
 
     public AssetLoadRunner(
             SecTickerLoadService secTickerLoadService,
@@ -78,7 +74,7 @@ public class AssetLoadRunner implements ApplicationRunner {
      */
     int runLoad() {
         long startTime = System.currentTimeMillis();
-        log.info("Starting one-shot asset load (overwriteExisting={})", overwriteExisting);
+        log.info("Starting one-shot asset load");
         try {
             SecTickerLoadService.SecTickerLoadResult load = secTickerLoadService.load();
             if (load.tickersLoaded() == 0) {
@@ -86,13 +82,13 @@ public class AssetLoadRunner implements ApplicationRunner {
                         + "SEC outage); exiting non-zero so the task is marked failed.");
                 return 1;
             }
-            Map<String, Object> enrichment = etfIdentityService.enrichFundListingIdentities(overwriteExisting);
+            Map<String, Object> enrichment = etfIdentityService.enrichFundListingIdentities();
             long elapsedMs = System.currentTimeMillis() - startTime;
             log.info("Asset load finished in {}m {}s -- equitiesLoaded={}, fundsLoaded={}, tickersLoaded={}, "
-                            + "etfIdentityOverwriteExisting={}, etfIdentityEnrichment={}",
+                            + "etfIdentityEnrichment={}",
                     elapsedMs / 60000, (elapsedMs % 60000) / 1000,
                     load.equitiesLoaded(), load.fundsLoaded(), load.tickersLoaded(),
-                    overwriteExisting, enrichment);
+                    enrichment);
             return 0;
         } catch (Exception e) {
             log.error("Asset load failed", e);

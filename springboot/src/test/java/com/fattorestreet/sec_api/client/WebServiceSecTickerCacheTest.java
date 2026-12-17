@@ -1,36 +1,25 @@
 package com.fattorestreet.sec_api.client;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.ExpectedCount.once;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class WebServiceSecTickerCacheTest {
 
     @Test
     void fetchFilingDocument_withTickerScopedCache_dedupesHttpCalls() {
-        RestTemplate restTemplate = mock(RestTemplate.class);
-        when(restTemplate.exchange(anyString(), eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class)))
-                .thenReturn(ResponseEntity.ok("ok"));
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(once(), requestTo(
+                        "https://www.sec.gov/Archives/edgar/data/320193/000032019320000062/d8k.htm"))
+                .andRespond(withSuccess("ok", MediaType.TEXT_HTML));
 
-        WebService webService = new WebService(
-                restTemplate,
-                "test@example.com",
-                1000,
-                1000,
-                1,
-                0,
-                0
-        );
+        WebService webService = new WebService(builder, "test@example.com", 1, 0, 0);
 
         Long cik = 320193L;
         String accession = "0000320193-20-000062";
@@ -39,12 +28,12 @@ class WebServiceSecTickerCacheTest {
         webService.beginSecTickerScopedCache();
         try {
             webService.fetchFilingDocument(cik, accession, doc);
+            // Served from the ticker cache; a second HTTP call would find no expectation and fail
             webService.fetchFilingDocument(cik, accession, doc);
         } finally {
             webService.endSecTickerScopedCache();
         }
 
-        verify(restTemplate, times(1))
-                .exchange(anyString(), eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
+        server.verify();
     }
 }

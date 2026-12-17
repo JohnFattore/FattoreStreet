@@ -67,12 +67,13 @@ Browser → Nginx (443 SSL)
   /static/      → Django collected static files
 ```
 
-Django mounts each app under its own prefix (`users/`, `portfolio/`, `restaurants/`, `chatbot/`, `changeflow/`, `blog/`, `entertainment/`, plus `admin/`), with API routes at `<app>/api/...` — e.g. `POST /django/users/api/token/` from the browser reaches Django as `POST /users/api/token/`. Set `DJANGO_FORCE_SCRIPT_NAME=/django` in production so redirects and `{% url %}` include the prefix.
+Django mounts each app under its own prefix (`users/`, `portfolio/`, `restaurants/`, `chatbot/`, `changeflow/`, `blog/`, `entertainment/`, `monitoring/`, plus `admin/`), with API routes at `<app>/api/...` — e.g. `POST /django/users/api/token/` from the browser reaches Django as `POST /users/api/token/`. Set `DJANGO_FORCE_SCRIPT_NAME=/django` in production so redirects and `{% url %}` include the prefix.
 
 ### Authentication
 - Django issues SimpleJWT Access + Refresh tokens via `POST /users/api/token/`
-- React stores tokens in Redux (redux-persist), Axios interceptor adds `Authorization: Bearer <token>`
-- RTK Query base query handles automatic 401 refresh
+- React stores tokens in Redux (redux-persist); `sanitizePersistedState` in `src/store.ts` wipes expired sessions on boot before render
+- RTK Query `axiosBaseQuery` (`src/functions/api/baseQuery.ts`) attaches `Authorization: Bearer <token>` on authenticated Django routes, proactively refreshes expired/expiring access tokens, and handles single-flight 401 refresh + retry or logout + cache reset
+- `src/App.tsx` monitors refresh-token expiry on a timer and on window focus/visibility so idle tabs log out without waiting for a 401
 - Spring Boot authenticates nothing. Every route is public and no token is verified: the `/admin/**` routes and the JWT resource server that guarded them were retired, so `SECRET_KEY` is now Django-only. Do not add an authenticated Spring Boot route — a new backend job gets a run mode and a schedule, not an endpoint
 
 ### Django Apps
@@ -83,6 +84,7 @@ Django mounts each app under its own prefix (`users/`, `portfolio/`, `restaurant
 - `changeflow/` — Changelog + feedback tickets
 - `blog/` — Blog posts with categories and tags. Content is Markdown in `blog/journal/` (the author's posts) and `blog/learning-topics/` (daily study topics, filenames prefixed with their GitHub issue number, filed under the `LLM Notebook` category). The files ship in the image and are the source of truth; `deploy/deploy.sh` runs `manage.py sync_blog_posts` on every deploy, so merging to `main` publishes. Posts match on slug derived from the filename — see `django/README.md`, and the `blog-editor` skill for the file format
 - `entertainment/` — Media recommendations (books, movies, shows, music, podcasts, games, websites)
+- `monitoring/` — Staff-only (`IsAdminUser`) read-only operational API querying CloudWatch Logs (`FilterLogEvents` and Logs Insights) and CloudWatch Metrics (`GetMetricData`) for the `/admin` dashboard
 
 **Scheduled jobs**: five Fargate one-shot tasks on EventBridge Scheduler crons (see `springboot/deploy/terraform/`), not inside Django, and the only trigger for this work. `hist-load` (02:00 ET daily) is the IEX HIST daily price ingest, which after a successful load also runs corporate-action price adjustment (`PriceAdjustmentService.adjustAllTickers`); `index-load` (09:30 daily); `fundamentals-load` (13:30 daily, `EdgarService.syncFrames`), which covers a recent year window (`FUNDAMENTALS_LOAD_YEARS_BACK`, default 1) rather than the full 2009→present history, because frames are fetched per (concept, period); `validate-prices` (Sun 20:00 weekly), a read-only adjusted-price accuracy report emailed via SNS that writes nothing; and `asset-load` (1st of the month, 22:00), the SEC ticker universe load plus ETF identity enrichment. They are scheduled clear of each other: the SEC rate limiter is per-process, so overlapping tasks double the effective request rate. Automatic SEC detection is scoped to members of one index (`FAT1000` by default, property `app.price-adjustment.detection-index-code`), because the price universe is the full IEX HIST symbol set (~24k tickers, most with no SEC counterpart) and re-scanning it takes days; within that scope it re-detects the stalest ~1/7 of tickers per night (rolling weekly refresh via `listings.last_sec_detection_at`) plus any in-scope ticker with a >25% overnight move. Price adjustment itself still covers every ticker with unadjusted rows. External-data helpers (`portfolio/helper.py`) cache lazily in Redis on first request.
 
@@ -115,8 +117,8 @@ Test classes mirror source under `src/test/java/.../sec_api/`.
 
 ### React State & API
 - All API calls use **RTK Query** via `src/functions/api/` (`djangoApi.ts`, `springbootApi.ts`, shared `baseQuery.ts`), with no exceptions — the Admin page that used raw axios is gone
-- Client-only state lives in `createSlice` reducers in `src/reducers/` (`user` for JWT tokens + dark mode, `location`, `watchList`, `adminSuccessBar`); the `user` slice captures tokens from the `login`/`refreshLogin` mutations via `extraReducers` matchers
-- 401 handling is a single global axios response interceptor in `src/App.tsx` that dispatches the `refreshLogin` mutation and retries. Only Django can return a 401; Spring Boot has no authenticated routes
+- Client-only state lives in `createSlice` reducers in `src/reducers/` (`user` for JWT tokens + dark mode, `location`, `watchList`, `adminSuccessBar`); the `user` slice captures tokens from the `login`/`refreshLogin` mutations via `extraReducers` matchers and `setAccessToken`/`logout` from `src/reducers/authActions.ts`
+- Token refresh and 401 handling live in `axiosBaseQuery` (`src/functions/api/baseQuery.ts`) rather than an axios `useEffect` interceptor, avoiding child-before-parent mount races and deduplicating concurrent refreshes. Only Django uses auth (`springbootApi` passes `useAuth: false`)
 - API responses use snake_case (Django convention); RTK Query transforms to camelCase for components
 - All pages protected by `<StateHandler>` for loading/error display
 
@@ -125,6 +127,7 @@ Test classes mirror source under `src/test/java/.../sec_api/`.
 Per-language conventions live in `.claude/rules/` (single source of truth), scoped to their service via `paths:` frontmatter and auto-loaded when matching files are touched. Repo-wide behavior rules (auto-update tests/docs, data licensing) live there too, without frontmatter, and load every session. Key rules are also listed in the code-review checklist at `.claude/skills/code-review/SKILL.md`.
 
 Additional conventions:
+- Every new change goes in its own git worktree off a fresh `origin/main`; the main checkout stays on `main` and is never edited directly. Steps in `.claude/rules/worktree-per-pr.md`
 - No Hungarian notation
 - Python follows PEP 8; TypeScript strict mode is enabled
 - camelCase in frontend, snake_case in Django; RTK Query `transformResponse` converts between them
@@ -137,7 +140,7 @@ Additional conventions:
 
 ## Environment Variables
 
-### Django (`.env` in `django/`)
+### Django (`.env` in `django/mysite/`, read by `environ.Env.read_env()` next to `settings.py`)
 - `SECRET_KEY` — required
 - `DEBUG` — bool, default `True`
 - `DATABASE` — required: `postgresLocal`, `postgresDocker`, or any other value (e.g. `sqlite`) for SQLite; unset raises at startup
@@ -148,8 +151,11 @@ Additional conventions:
 - `ADVISOR_THROTTLE_RATE` — per-user chatbot question limit, default `50/day` (Redis-backed, so production only)
 - `AWS_REGION` — Bedrock region, default `us-east-1`. No API key: production uses the EC2 instance role, dev uses `AWS_PROFILE`
 - `FINNHUB_API_KEY` — portfolio quotes
+- `QUOTE_THROTTLE_RATE` — per-IP limit on public Finnhub quote endpoints (`/portfolio/api/quote/` and `/portfolio/api/asset-info/`), default `30/min` (Redis-backed, so production only)
 - `SEC_CONTACT_EMAIL` — email for SEC API User-Agent header (required by SEC)
 - `DJANGO_FORCE_SCRIPT_NAME` — set to `/django` when served behind the nginx prefix
+- `MONITORING_INSTANCE_ID` — EC2 instance ID for host CPU/memory/disk metrics on `/admin` (optional; when unset the metrics panel shows an unconfigured notice)
+- `MONITORING_LOG_GROUPS` — optional JSON map overriding default CloudWatch log group names by source key
 
 ### Spring Boot (`.env` in `springboot/`, auto-imported)
 - `DB_URL`, `DB_USERNAME`, `POSTGRES_PASSWORD` — PostgreSQL connection (`POSTGRES_PASSWORD` is the shared DB-password key used by Django and the postgres image too)
@@ -160,6 +166,7 @@ Additional conventions:
 - `FRED_API_KEY` — FRED key for the public `POST /fred-data` economic data endpoint
 - `REDIS_URL` — Redis for the FRED response cache, the same key and instance as Django's, default `redis://localhost:6379`; when it's unreachable, responses are simply uncached
 - `FRED_CACHE_TTL` — FRED cache entry lifetime, default `24h`
+- `FRED_HTTP_CONNECT_TIMEOUT`, `FRED_HTTP_READ_TIMEOUT`: per-call FRED HTTP timeouts, default `5s` and `15s`
 
 ### React (`.env.*` per mode)
 - `VITE_APP_DJANGO_URL` — Django base URL (`http://127.0.0.1:8000/` in dev, `https://fattorestreet.com/django/` in production)

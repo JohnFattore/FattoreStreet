@@ -4,14 +4,24 @@ import type {
   IChatMessage,
   IConversation,
   IConversationDetail,
+  ICurrentUser,
   IDividendRow,
   IEquityInfo,
   IETFInfo,
+  IMonitoringJobsResponse,
+  IMonitoringLogsResponse,
+  IMonitoringMetricsResponse,
+  IMonitoringSource,
+  IMonitoringSummaryResponse,
+  IMonitoringErrorPath,
+  IMonitoringTrafficResponse,
+  IMonitoringUserActivityResponse,
   IRestaurant,
   IReview,
   ISplitRow,
   IYFinanceQuarter,
 } from "../../interfaces";
+import { logout } from "../../reducers/authActions";
 import { axiosBaseQuery } from "./baseQuery";
 
 /** Raw snake_case shape returned by Django for a single asset */
@@ -177,6 +187,20 @@ const toConversationDetail = (
   ]),
 });
 
+interface IRawMonitoringErrorPath {
+  method: string;
+  path: string;
+  status: number;
+  error_count: number;
+}
+
+const toErrorPath = (row: IRawMonitoringErrorPath): IMonitoringErrorPath => ({
+  method: row.method,
+  path: row.path,
+  status: row.status,
+  errorCount: row.error_count,
+});
+
 /** Shared by the form and the message list so a new conversation's first question shows while it's asked */
 export const NEW_CONVERSATION_CACHE_KEY = "newConversation";
 
@@ -194,10 +218,78 @@ const toRestaurant = (row: IRawRestaurantRow): IRestaurant => ({
   id: row.id,
 });
 
+/**
+ * Most tickers one asset-info request may carry. Mirrors MAX_ASSET_INFO_TICKERS in
+ * django/portfolio/views.py, which answers 400 past it.
+ */
+export const ASSET_INFO_BATCH_SIZE = 25;
+
+/** Keys asset-info items by ticker, converting snake_case to the camelCase interfaces */
+function toAssetInfoRecord(
+  items: IRawAssetInfoItem[],
+): Record<string, IEquityInfo | IETFInfo> {
+  const result: Record<string, IEquityInfo | IETFInfo> = {};
+  items.forEach((item) => {
+    if (item.type === "EQUITY") {
+      result[item.ticker] = {
+        ticker: item.ticker,
+        shortName: item.short_name,
+        longName: item.long_name,
+        type: "EQUITY",
+        exchange: item.exchange,
+        market: item.market,
+        currentPrice: item.current_price,
+        percentChangeDaily: item.percent_change_daily,
+        percentChangeWeekly: item.percent_change_weekly,
+        percentChangeMonthly: item.percent_change_monthly,
+        percentChangeYTD: item.percent_change_YTD,
+        percentChangeYearly: item.percent_change_yearly,
+        percentChange3Years: item.percent_change_3_years,
+        percentChange5Years: item.percent_change_5_years,
+        dividendYield: item.dividend_yield,
+        marketCap: item.market_cap,
+        trailingPE: item.market_cap / item.net_income,
+        incomeTTM: item.net_income,
+        revenueTTM: item.total_revenue,
+        netMarginTTM: item.net_income / item.total_revenue,
+      };
+    } else if (item.type === "ETF" || item.type === "MUTUALFUND") {
+      result[item.ticker] = {
+        ticker: item.ticker,
+        shortName: item.short_name,
+        longName: item.long_name,
+        type: item.type,
+        exchange: item.exchange,
+        market: item.market,
+        currentPrice: item.current_price,
+        percentChangeDaily: item.percent_change_daily,
+        percentChangeWeekly: item.percent_change_weekly,
+        percentChangeMonthly: item.percent_change_monthly,
+        percentChangeYTD: item.percent_change_YTD,
+        percentChangeYearly: item.percent_change_yearly,
+        percentChange3Years: item.percent_change_3_years,
+        percentChange5Years: item.percent_change_5_years,
+        marketCap: item.market_cap,
+        trailingPE: item.ttm_pe,
+        expenseRatio: item.expenseRatio,
+        dividendYield: item.dividend_yield,
+      };
+    } else {
+      throw new Error(`Unknown type '${item.type}' in asset-info response`);
+    }
+  });
+  return result;
+}
+
 export const djangoApi = createApi({
   reducerPath: "djangoApi",
   baseQuery: axiosBaseQuery({
     defaultBaseUrl: import.meta.env.VITE_APP_DJANGO_URL,
+    refreshPath: "users/api/token/refresh/",
+    onAuthFailure: (dispatch) => {
+      dispatch(logout());
+      dispatch(djangoApi.util.resetApiState());
+    },
   }),
   tagTypes: [
     "Assets",
@@ -295,8 +387,7 @@ export const djangoApi = createApi({
       query: (review) => ({
         url: "restaurants/api/review-create/",
         method: "POST",
-        // TODO: drop the hardcoded user once Django derives it from the JWT
-        data: { ...review, user: 1 },
+        data: review,
       }),
       invalidatesTags: [{ type: "Reviews", id: "LIST" }],
     }),
@@ -541,71 +632,33 @@ export const djangoApi = createApi({
       Record<string, IEquityInfo | IETFInfo>,
       string[]
     >({
-      query: (tickers) => ({
-        url: "portfolio/api/asset-info/",
-        method: "GET",
-        params: { tickers: tickers.join(",") },
-        withAuth: false,
-      }),
-      transformResponse: (
-        response: IRawAssetInfoItem[] | { data: IRawAssetInfoItem[] },
-      ): Record<string, IEquityInfo | IETFInfo> => {
-        const items: IRawAssetInfoItem[] = Array.isArray(response)
-          ? response
-          : response.data;
-        const result: Record<string, IEquityInfo | IETFInfo> = {};
-        items.forEach((item) => {
-          if (item.type === "EQUITY") {
-            result[item.ticker] = {
-              ticker: item.ticker,
-              shortName: item.short_name,
-              longName: item.long_name,
-              type: "EQUITY",
-              exchange: item.exchange,
-              market: item.market,
-              currentPrice: item.current_price,
-              percentChangeDaily: item.percent_change_daily,
-              percentChangeWeekly: item.percent_change_weekly,
-              percentChangeMonthly: item.percent_change_monthly,
-              percentChangeYTD: item.percent_change_YTD,
-              percentChangeYearly: item.percent_change_yearly,
-              percentChange3Years: item.percent_change_3_years,
-              percentChange5Years: item.percent_change_5_years,
-              dividendYield: item.dividend_yield,
-              marketCap: item.market_cap,
-              trailingPE: item.market_cap / item.net_income,
-              incomeTTM: item.net_income,
-              revenueTTM: item.total_revenue,
-              netMarginTTM: item.net_income / item.total_revenue,
-            };
-          } else if (item.type === "ETF" || item.type === "MUTUALFUND") {
-            result[item.ticker] = {
-              ticker: item.ticker,
-              shortName: item.short_name,
-              longName: item.long_name,
-              type: item.type,
-              exchange: item.exchange,
-              market: item.market,
-              currentPrice: item.current_price,
-              percentChangeDaily: item.percent_change_daily,
-              percentChangeWeekly: item.percent_change_weekly,
-              percentChangeMonthly: item.percent_change_monthly,
-              percentChangeYTD: item.percent_change_YTD,
-              percentChangeYearly: item.percent_change_yearly,
-              percentChange3Years: item.percent_change_3_years,
-              percentChange5Years: item.percent_change_5_years,
-              marketCap: item.market_cap,
-              trailingPE: item.ttm_pe,
-              expenseRatio: item.expenseRatio,
-              dividendYield: item.dividend_yield,
-            };
-          } else {
-            throw new Error(
-              `Unknown type '${item.type}' in asset-info response`,
-            );
-          }
-        });
-        return result;
+      // A portfolio can hold more tickers than one request may carry, so they go out in
+      // parallel batches and the results merge into one record. Any failed batch fails
+      // the whole query, so components never render a partial portfolio as complete.
+      queryFn: async (tickers, _api, _extraOptions, baseQuery) => {
+        const unique = [...new Set(tickers)];
+        const batches: string[][] = [];
+        for (let i = 0; i < unique.length; i += ASSET_INFO_BATCH_SIZE) {
+          batches.push(unique.slice(i, i + ASSET_INFO_BATCH_SIZE));
+        }
+        const results = await Promise.all(
+          batches.map((batch) =>
+            baseQuery({
+              url: "portfolio/api/asset-info/",
+              method: "GET",
+              params: { tickers: batch.join(",") },
+              withAuth: false,
+            }),
+          ),
+        );
+        const items: IRawAssetInfoItem[] = [];
+        for (const result of results) {
+          if (result.error) return { error: result.error };
+          const response = result.data as
+            IRawAssetInfoItem[] | { data: IRawAssetInfoItem[] };
+          items.push(...(Array.isArray(response) ? response : response.data));
+        }
+        return { data: toAssetInfoRecord(items) };
       },
     }),
     getAssetPrices: builder.query<IAssetPrice[], string>({
@@ -648,6 +701,320 @@ export const djangoApi = createApi({
         withAuth: false,
       }),
     }),
+    getCurrentUser: builder.query<ICurrentUser, void>({
+      query: () => ({
+        url: "users/api/me/",
+        method: "GET",
+      }),
+      transformResponse: (raw: {
+        id: number;
+        username: string;
+        email: string;
+        is_staff: boolean;
+      }): ICurrentUser => ({
+        id: raw.id,
+        username: raw.username,
+        email: raw.email,
+        isStaff: raw.is_staff,
+      }),
+    }),
+    getMonitoringSources: builder.query<IMonitoringSource[], void>({
+      query: () => ({
+        url: "monitoring/api/sources/",
+        method: "GET",
+      }),
+      transformResponse: (raw: {
+        sources: {
+          key: string;
+          label: string;
+          log_group: string;
+          category: "service" | "job" | "system";
+        }[];
+      }): IMonitoringSource[] =>
+        raw.sources.map((s) => ({
+          key: s.key,
+          label: s.label,
+          logGroup: s.log_group,
+          category: s.category,
+        })),
+    }),
+    getMonitoringLogs: builder.query<
+      IMonitoringLogsResponse,
+      {
+        source: string;
+        start?: string;
+        end?: string;
+        minutes?: number;
+        q?: string;
+        level?: string;
+        nextToken?: string;
+        limit?: number;
+      }
+    >({
+      query: ({ source, start, end, minutes, q, level, nextToken, limit }) => ({
+        url: "monitoring/api/logs/",
+        method: "GET",
+        params: {
+          source,
+          ...(start ? { start } : {}),
+          ...(end ? { end } : {}),
+          ...(minutes ? { minutes } : {}),
+          ...(q ? { q } : {}),
+          ...(level ? { level } : {}),
+          ...(nextToken ? { next_token: nextToken } : {}),
+          ...(limit ? { limit } : {}),
+        },
+      }),
+      transformResponse: (raw: {
+        source: string;
+        log_group: string;
+        events: {
+          event_id: string;
+          timestamp: string;
+          timestamp_ms: number;
+          log_stream: string;
+          level: "ERROR" | "WARN" | "INFO" | "DEBUG";
+          message: string;
+        }[];
+        next_token: string | null;
+      }): IMonitoringLogsResponse => ({
+        source: raw.source,
+        logGroup: raw.log_group,
+        events: raw.events.map((e) => ({
+          eventId: e.event_id,
+          timestamp: e.timestamp,
+          timestampMs: e.timestamp_ms,
+          logStream: e.log_stream,
+          level: e.level,
+          message: e.message,
+        })),
+        nextToken: raw.next_token,
+      }),
+    }),
+    getMonitoringSummary: builder.query<
+      IMonitoringSummaryResponse,
+      { hours?: number } | void
+    >({
+      query: (arg) => ({
+        url: "monitoring/api/summary/",
+        method: "GET",
+        params: arg?.hours ? { hours: arg.hours } : undefined,
+      }),
+      transformResponse: (raw: {
+        hours: number;
+        totals: {
+          source: string;
+          label: string;
+          category: string;
+          error_count: number;
+          warn_count: number;
+        }[];
+        buckets: {
+          bucket: string;
+          error_count: number;
+          warn_count: number;
+        }[];
+      }): IMonitoringSummaryResponse => ({
+        hours: raw.hours,
+        totals: raw.totals.map((t) => ({
+          source: t.source,
+          label: t.label,
+          category: t.category,
+          errorCount: t.error_count,
+          warnCount: t.warn_count,
+        })),
+        buckets: raw.buckets.map((b) => ({
+          bucket: b.bucket,
+          errorCount: b.error_count,
+          warnCount: b.warn_count,
+        })),
+      }),
+    }),
+    getMonitoringTraffic: builder.query<
+      IMonitoringTrafficResponse,
+      { hours?: number } | void
+    >({
+      query: (arg) => ({
+        url: "monitoring/api/traffic/",
+        method: "GET",
+        params: arg?.hours ? { hours: arg.hours } : undefined,
+      }),
+      transformResponse: (raw: {
+        hours: number;
+        total_requests: number;
+        total_4xx: number;
+        total_5xx: number;
+        api_4xx: {
+          total: number;
+          unauthorized: number;
+          forbidden: number;
+          not_found: number;
+          other: number;
+        };
+        non_api_4xx: number;
+        buckets: {
+          bucket: string;
+          total_requests: number;
+          status_4xx: number;
+          status_5xx: number;
+        }[];
+        top_5xx_paths: IRawMonitoringErrorPath[];
+        top_api_4xx_paths: IRawMonitoringErrorPath[];
+      }): IMonitoringTrafficResponse => ({
+        hours: raw.hours,
+        totalRequests: raw.total_requests,
+        total4xx: raw.total_4xx,
+        total5xx: raw.total_5xx,
+        api4xx: {
+          total: raw.api_4xx.total,
+          unauthorized: raw.api_4xx.unauthorized,
+          forbidden: raw.api_4xx.forbidden,
+          notFound: raw.api_4xx.not_found,
+          other: raw.api_4xx.other,
+        },
+        nonApi4xx: raw.non_api_4xx,
+        buckets: raw.buckets.map((b) => ({
+          bucket: b.bucket,
+          totalRequests: b.total_requests,
+          status4xx: b.status_4xx,
+          status5xx: b.status_5xx,
+        })),
+        top5xxPaths: raw.top_5xx_paths.map(toErrorPath),
+        topApi4xxPaths: raw.top_api_4xx_paths.map(toErrorPath),
+      }),
+    }),
+    getMonitoringJobs: builder.query<IMonitoringJobsResponse, void>({
+      query: () => ({
+        url: "monitoring/api/jobs/",
+        method: "GET",
+      }),
+      transformResponse: (raw: {
+        jobs: {
+          key: string;
+          label: string;
+          schedule: string;
+          expected_interval_hours: number;
+          stale_after_hours: number;
+          last_run_at: string | null;
+          last_success_at: string | null;
+          duration_seconds: number | null;
+          exit_code: number | null;
+          status: "SUCCESS" | "FAILED" | "UNKNOWN";
+          is_stale: boolean;
+          stopped_reason: string;
+          task_arn: string;
+        }[];
+      }): IMonitoringJobsResponse => ({
+        jobs: raw.jobs.map((j) => ({
+          key: j.key,
+          label: j.label,
+          schedule: j.schedule,
+          expectedIntervalHours: j.expected_interval_hours,
+          staleAfterHours: j.stale_after_hours,
+          lastRunAt: j.last_run_at,
+          lastSuccessAt: j.last_success_at,
+          durationSeconds: j.duration_seconds,
+          exitCode: j.exit_code,
+          status: j.status,
+          isStale: j.is_stale,
+          stoppedReason: j.stopped_reason,
+          taskArn: j.task_arn,
+        })),
+      }),
+    }),
+    getMonitoringMetrics: builder.query<
+      IMonitoringMetricsResponse,
+      { hours?: number } | void
+    >({
+      query: (arg) => ({
+        url: "monitoring/api/metrics/",
+        method: "GET",
+        params: arg?.hours ? { hours: arg.hours } : undefined,
+      }),
+      transformResponse: (raw: {
+        hours: number;
+        instance_id: string;
+        configured: boolean;
+        latest: {
+          cpu_percent: number | null;
+          mem_used_percent: number | null;
+          disk_root_percent: number | null;
+          disk_ebs_percent: number | null;
+        };
+        series: {
+          timestamp: string;
+          cpu_percent: number | null;
+          mem_used_percent: number | null;
+          disk_root_percent: number | null;
+          disk_ebs_percent: number | null;
+        }[];
+      }): IMonitoringMetricsResponse => ({
+        hours: raw.hours,
+        instanceId: raw.instance_id,
+        configured: raw.configured,
+        latest: {
+          cpuPercent: raw.latest.cpu_percent,
+          memUsedPercent: raw.latest.mem_used_percent,
+          diskRootPercent: raw.latest.disk_root_percent,
+          diskEbsPercent: raw.latest.disk_ebs_percent,
+        },
+        series: raw.series.map((pt) => ({
+          timestamp: pt.timestamp,
+          cpuPercent: pt.cpu_percent,
+          memUsedPercent: pt.mem_used_percent,
+          diskRootPercent: pt.disk_root_percent,
+          diskEbsPercent: pt.disk_ebs_percent,
+        })),
+      }),
+    }),
+    getMonitoringUserActivity: builder.query<
+      IMonitoringUserActivityResponse,
+      { hours?: number } | void
+    >({
+      query: (arg) => ({
+        url: "monitoring/api/user-activity/",
+        method: "GET",
+        params: arg?.hours ? { hours: arg.hours } : undefined,
+      }),
+      transformResponse: (raw: {
+        hours: number;
+        active_users: number;
+        total_requests: number;
+        authenticated_requests: number;
+        anonymous_requests: number;
+        users: {
+          username: string;
+          is_staff: boolean;
+          request_count: number;
+          status_4xx: number;
+          status_5xx: number;
+          last_seen: string | null;
+          last_seen_ms: number;
+          top_app: string;
+          apps: { app: string; request_count: number }[];
+        }[];
+      }): IMonitoringUserActivityResponse => ({
+        hours: raw.hours,
+        activeUsers: raw.active_users,
+        totalRequests: raw.total_requests,
+        authenticatedRequests: raw.authenticated_requests,
+        anonymousRequests: raw.anonymous_requests,
+        users: raw.users.map((u) => ({
+          username: u.username,
+          isStaff: u.is_staff,
+          requestCount: u.request_count,
+          status4xx: u.status_4xx,
+          status5xx: u.status_5xx,
+          lastSeen: u.last_seen,
+          lastSeenMs: u.last_seen_ms,
+          topApp: u.top_app,
+          apps: u.apps.map((a) => ({
+            app: a.app,
+            requestCount: a.request_count,
+          })),
+        })),
+      }),
+    }),
   }),
 });
 
@@ -684,4 +1051,12 @@ export const {
   useRenameConversationMutation,
   useDeleteConversationMutation,
   useGetCompanyComparisonAnalysisQuery,
+  useGetCurrentUserQuery,
+  useGetMonitoringSourcesQuery,
+  useGetMonitoringLogsQuery,
+  useGetMonitoringSummaryQuery,
+  useGetMonitoringTrafficQuery,
+  useGetMonitoringJobsQuery,
+  useGetMonitoringMetricsQuery,
+  useGetMonitoringUserActivityQuery,
 } = djangoApi;

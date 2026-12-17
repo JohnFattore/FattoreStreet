@@ -110,10 +110,25 @@ class SplitPriceCorroboratorTest {
         SplitPriceCorroborator.PriceSeries s =
                 series(199, 200, 201, 200, 199, 100, 101, 99, 100, 101, 100);
         List<SplitPriceCorroborator.Corroboration> breaks =
-                corroborator().scanForSplitLikeBreaks(s, null);
+                corroborator().scanForSplitLikeBreaks(s, null, List.of());
         assertEquals(1, breaks.size());
         assertEquals(START.plusDays(5), breaks.get(0).breakDate());
         assertEquals(2.0, breaks.get(0).snappedMultiplier());
+    }
+
+    @Test
+    void scanFindsUncommonReverseSplitOnlyWithFilingMultiplier() {
+        // GE's 1:8 reverse split (2021-08-02): 12.955 -> 100.575 is 0.129x, which misses the
+        // nearest standard ratio (1/7) by more than the scan band.
+        SplitPriceCorroborator.PriceSeries s =
+                series(13.4, 13.3, 13.2, 13.29, 12.955, 100.575, 102.96, 102.93, 101.5, 102.0);
+        assertTrue(corroborator().scanForSplitLikeBreaks(s, null, List.of()).isEmpty());
+
+        List<SplitPriceCorroborator.Corroboration> breaks =
+                corroborator().scanForSplitLikeBreaks(s, null, List.of(0.125, 8.0));
+        assertEquals(1, breaks.size());
+        assertEquals(START.plusDays(5), breaks.get(0).breakDate());
+        assertEquals(0.125, breaks.get(0).snappedMultiplier());
     }
 
     @Test
@@ -121,29 +136,29 @@ class SplitPriceCorroboratorTest {
         // -50% day that V-shapes back up: snaps to 2.0 but fails the median persistence check
         SplitPriceCorroborator.PriceSeries s =
                 series(200, 200, 200, 200, 200, 100, 180, 195, 200, 200, 200);
-        assertTrue(corroborator().scanForSplitLikeBreaks(s, null).isEmpty());
+        assertTrue(corroborator().scanForSplitLikeBreaks(s, null, List.of()).isEmpty());
     }
 
     @Test
     void scanRejectsSingleDayGlitch() {
         SplitPriceCorroborator.PriceSeries s =
                 series(200, 200, 200, 200, 200, 100, 200, 200, 200, 200, 200);
-        assertTrue(corroborator().scanForSplitLikeBreaks(s, null).isEmpty());
+        assertTrue(corroborator().scanForSplitLikeBreaks(s, null, List.of()).isEmpty());
     }
 
     @Test
     void scanIgnoresBreaksBeforeMinDate() {
         SplitPriceCorroborator.PriceSeries s =
                 series(200, 200, 200, 200, 200, 100, 100, 100, 100, 100, 100);
-        assertTrue(corroborator().scanForSplitLikeBreaks(s, START.plusDays(6)).isEmpty());
-        assertEquals(1, corroborator().scanForSplitLikeBreaks(s, START.plusDays(5)).size());
+        assertTrue(corroborator().scanForSplitLikeBreaks(s, START.plusDays(6), List.of()).isEmpty());
+        assertEquals(1, corroborator().scanForSplitLikeBreaks(s, START.plusDays(5), List.of()).size());
     }
 
     @Test
     void scanIgnoresOrdinaryDailyMoves() {
         SplitPriceCorroborator.PriceSeries s =
                 series(100, 103, 99, 104, 98, 101, 105, 100, 97, 102);
-        assertTrue(corroborator().scanForSplitLikeBreaks(s, null).isEmpty());
+        assertTrue(corroborator().scanForSplitLikeBreaks(s, null, List.of()).isEmpty());
     }
 
     @Test

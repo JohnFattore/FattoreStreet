@@ -3,6 +3,7 @@ package com.fattorestreet.sec_api.corporateaction.support;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -119,8 +120,17 @@ public class SplitPriceCorroborator {
      * Scans the whole series for overnight moves that snap to a plausible split multiplier and
      * whose surrounding median price levels confirm the move persisted (not a glitch or a
      * crash-and-recover day).
+     *
+     * @param extraMultipliers multipliers (new/old shares) a filing reported for this security,
+     *     scanned alongside the standard set so an uncommon ratio such as a 1:8 reverse split is
+     *     still found
      */
-    public List<Corroboration> scanForSplitLikeBreaks(PriceSeries series, LocalDate minDate) {
+    public List<Corroboration> scanForSplitLikeBreaks(
+            PriceSeries series, LocalDate minDate, Collection<Double> extraMultipliers) {
+        List<Double> candidates = new ArrayList<>(extraMultipliers);
+        for (double multiplier : SCAN_MULTIPLIERS) {
+            candidates.add(multiplier);
+        }
         List<Corroboration> breaks = new ArrayList<>();
         for (int i = 1; i < series.dates().size(); i++) {
             LocalDate date = series.dates().get(i);
@@ -131,7 +141,7 @@ public class SplitPriceCorroborator {
             double observedLog = Math.log(observed);
             double bestMultiplier = 0;
             double bestDistance = Double.MAX_VALUE;
-            for (double multiplier : SCAN_MULTIPLIERS) {
+            for (double multiplier : candidates) {
                 double distance = Math.abs(observedLog - Math.log(multiplier));
                 if (distance < bestDistance) {
                     bestDistance = distance;

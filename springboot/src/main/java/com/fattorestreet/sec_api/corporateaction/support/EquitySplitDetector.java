@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -55,6 +56,23 @@ public class EquitySplitDetector {
     private static final double CONFIDENCE_SHARE_FACT = 40;
     private static final double CONFIDENCE_PRICE_ONLY_CONFIRMED = 90;
     private static final double CONFIDENCE_PRICE_ONLY_SOLE = 60;
+    /** us-gaap tags a company uses to state its own split ratio, as new shares per old share. */
+    private static final List<String> SPLIT_RATIO_TAGS = List.of(
+            "StockholdersEquityNoteStockSplitConversionRatio1",
+            "StockholdersEquityNoteStockSplitConversionRatio");
+    /**
+     * How far a price break may sit from a filing-reported ratio and still be that split. Wider
+     * than the scan band because the stated ratio is known, and the split day's own market move
+     * (Tesla closed up 16% on its 2020 split day) is all that separates the two. The band is a
+     * judgement call, not a spec: a move landing exactly on its edge may match either way.
+     */
+    private static final double FILING_RATIO_TOLERANCE_LOG = Math.log(1.25);
+    /** A ratio fact can be filed before the split (the 10-Q after it is announced) or after it. */
+    private static final int FILING_RATIO_FILED_BEFORE_DAYS = 270;
+    private static final int FILING_RATIO_FILED_AFTER_DAYS = 400;
+    /** Ratios detection set on its own and may correct from filings; MANUAL and OTHER rows are left alone. */
+    private static final Set<CorporateAction.SourceType> RATIO_CORRECTABLE_SOURCES = Set.of(
+            CorporateAction.SourceType.SEC_EQUITY_XBRL, CorporateAction.SourceType.SEC_PRICE_CORROBORATED);
 
     private final CorporateActionFilingDateService corporateActionFilingDateService;
     private final CorporateActionRepository corporateActionRepository;
@@ -70,30 +88,11 @@ public class EquitySplitDetector {
     }
 
     public EquityCorporateActionService.SplitDetectionStats detectSplits(String ticker, Long cik, JsonNode root) {
-        JsonNode sharesNode = navigatePath(root,
-                "facts", "dei", "EntityCommonStockSharesOutstanding", "units", "shares");
-        if (sharesNode == null || !sharesNode.isArray()) {
-            return new EquityCorporateActionService.SplitDetectionStats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        }
-
-        List<SharesEntry> entries = new ArrayList<>();
-        for (JsonNode entry : sharesNode) {
-            String form = entry.has("form") ? entry.get("form").asString() : "";
-            if (!isRelevantSplitForm(form)) {
-                continue;
-            }
-            if (!entry.has("val") || !entry.has("end")) {
-                continue;
-            }
-            long val = entry.get("val").asLong();
-            LocalDate endDate = LocalDate.parse(entry.get("end").asString());
-            if (val > 0) {
-                entries.add(new SharesEntry(endDate, val));
-            }
-        }
-
-        entries.sort(Comparator.comparing(SharesEntry::date));
-        removeDuplicateDates(entries);
+        // A filer with several share classes (Alphabet) reports cover-page shares only per class,
+        // and companyfacts drops dimensioned facts, so it has no share-count series at all. That
+        // disables the share-jump path, not the price scan below, which still finds its splits.
+        List<SharesEntry> entries = parseSharesEntries(root);
+        List<FilingSplitRatio> filingRatios = parseFilingSplitRatios(root);
         Set<String> usedSplitCandidateKeys = new HashSet<>();
         SplitPriceCorroborator.PriceSeries prices = splitPriceCorroborator.load(ticker);
         List<CorporateAction> existingSplits = new ArrayList<>();
@@ -104,7 +103,10 @@ public class EquitySplitDetector {
         }
 
         List<SharesPair> ratioPairs = collectRatioJumpPairs(ticker, entries);
-        List<SplitPriceCorroborator.Corroboration> priceBreaks = splitPriceCorroborator.scanForSplitLikeBreaks(prices, null);
+        List<SplitPriceCorroborator.Corroboration> priceBreaks = splitPriceCorroborator.scanForSplitLikeBreaks(
+                prices, null, filingScanMultipliers(filingRatios));
+        Map<LocalDate, FilingRatioMatch> filingMatches = assignFilingRatios(priceBreaks, filingRatios, existingSplits);
+        correctRatiosFromFilings(ticker, filingMatches, existingSplits);
         boolean hasUnexplainedBreak = priceBreaks.stream()
                 .anyMatch(breakCandidate -> !hasSplitNear(existingSplits, breakCandidate.breakDate()));
         // The filing scan is the single largest HTTP block for a typical ticker and most tickers
@@ -192,7 +194,8 @@ public class EquitySplitDetector {
             }
         }
 
-        PriceOnlyScanResult priceOnly = detectPriceOnlySplits(ticker, priceBreaks, existingSplits, splitCandidates);
+        PriceOnlyScanResult priceOnly =
+                detectPriceOnlySplits(ticker, priceBreaks, existingSplits, splitCandidates, filingMatches);
         created += priceOnly.created();
         return new EquityCorporateActionService.SplitDetectionStats(
                 entries.size(), splitCandidates.size(), created, secDateMatches, fallbackDetectedDate,
@@ -298,26 +301,35 @@ public class EquitySplitDetector {
 
     /**
      * Scans the raw price series for split-like overnight breaks the XBRL share counts missed.
-     * Mid-size multipliers need a SEC filing split-date candidate nearby; only very large
+     * A break that matches a split ratio the company's own filings report takes that ratio and
+     * persists: the filing says how big the split was, the price says when it happened. Otherwise
+     * mid-size multipliers need a SEC filing split-date candidate nearby, and only very large
      * persistent moves (≥{@link #SOLE_SOURCE_MIN_MULTIPLIER}x) persist on price evidence alone.
      */
     private PriceOnlyScanResult detectPriceOnlySplits(
             String ticker,
             List<SplitPriceCorroborator.Corroboration> priceBreaks,
             List<CorporateAction> existingSplits,
-            List<CorporateActionFilingDateService.SplitDateCandidate> splitCandidates) {
+            List<CorporateActionFilingDateService.SplitDateCandidate> splitCandidates,
+            Map<LocalDate, FilingRatioMatch> filingMatches) {
         int created = 0;
         int unconfirmed = 0;
         for (SplitPriceCorroborator.Corroboration breakCandidate : priceBreaks) {
             if (hasSplitNear(existingSplits, breakCandidate.breakDate())) {
                 continue;
             }
+            CorporateActionFilingDateService.SplitDateCandidate filingCandidate =
+                    findFilingCandidateNear(splitCandidates, breakCandidate.breakDate());
+            FilingRatioMatch filingRatio = filingMatches.get(breakCandidate.breakDate());
+            if (filingRatio != null) {
+                persistFilingRatioSplit(ticker, existingSplits, breakCandidate, filingRatio, filingCandidate);
+                created++;
+                continue;
+            }
             double multiplier = breakCandidate.snappedMultiplier();
             double splitRatio = 1.0 / multiplier;
             boolean soleSourceEligible = multiplier >= SOLE_SOURCE_MIN_MULTIPLIER
                     || multiplier <= 1.0 / SOLE_SOURCE_MIN_MULTIPLIER;
-            CorporateActionFilingDateService.SplitDateCandidate filingCandidate =
-                    findFilingCandidateNear(splitCandidates, breakCandidate.breakDate());
             if (filingCandidate == null && !soleSourceEligible) {
                 unconfirmed++;
                 log.info("[{}] Unconfirmed price-only split break on {} (observed {}x, snapped {}x): no SEC filing candidate within {} days",
@@ -347,6 +359,221 @@ public class EquitySplitDetector {
                     filingCandidate != null ? filingCandidate.accessionNumber() : "none");
         }
         return new PriceOnlyScanResult(created, unconfirmed);
+    }
+
+    /**
+     * Fixes the ratio of an already-stored split when the company's filings report a different
+     * one for the same price break. Price-only detection snaps a break to the nearest standard
+     * ratio, so a 5:1 split that closed up 16% on the day (Tesla, 2020) was stored as 4:1. Only
+     * automatically detected rows are corrected, never MANUAL ones.
+     */
+    private void correctRatiosFromFilings(
+            String ticker, Map<LocalDate, FilingRatioMatch> filingMatches, List<CorporateAction> existingSplits) {
+        for (Map.Entry<LocalDate, FilingRatioMatch> match : filingMatches.entrySet()) {
+            LocalDate breakDate = match.getKey();
+            FilingRatioMatch filingRatio = match.getValue();
+            double splitRatio = 1.0 / filingRatio.multiplier();
+            for (CorporateAction action : existingSplits) {
+                if (!RATIO_CORRECTABLE_SOURCES.contains(action.getSourceType())
+                        || action.getRatio() == null
+                        || action.getEffectiveDate() == null
+                        || Math.abs(ChronoUnit.DAYS.between(action.getEffectiveDate(), breakDate))
+                                > EXPLAINED_BREAK_WINDOW_DAYS
+                        || Math.abs(action.getRatio() - splitRatio) / splitRatio < RECONCILE_RATIO_TOLERANCE) {
+                    continue;
+                }
+                log.warn("[{}] Correcting split on {} from ratio {} to {}: filing {} reports a {}x split",
+                        ticker, action.getEffectiveDate(), String.format("%.4f", action.getRatio()),
+                        String.format("%.4f", splitRatio), filingRatio.accessionNumber(),
+                        String.format("%.4f", filingRatio.multiplier()));
+                action.setRatio(splitRatio);
+                action.setSourceType(CorporateAction.SourceType.SEC_EQUITY_XBRL);
+                if (action.getAccessionNumber() == null) {
+                    action.setAccessionNumber(filingRatio.accessionNumber());
+                }
+                corporateActionRepository.save(action);
+            }
+        }
+    }
+
+    private void persistFilingRatioSplit(
+            String ticker,
+            List<CorporateAction> existingSplits,
+            SplitPriceCorroborator.Corroboration breakCandidate,
+            FilingRatioMatch filingRatio,
+            CorporateActionFilingDateService.SplitDateCandidate filingCandidate) {
+        CorporateAction action = new CorporateAction();
+        action.setTicker(ticker);
+        action.setActionType(ActionType.SPLIT);
+        action.setEffectiveDate(breakCandidate.breakDate());
+        action.setRatio(1.0 / filingRatio.multiplier());
+        action.setSourceType(CorporateAction.SourceType.SEC_EQUITY_XBRL);
+        action.setExDateSource(CorporateAction.EX_DATE_SOURCE_PRICE_BREAK);
+        action.setConfidenceScore(CONFIDENCE_PRICE_BREAK);
+        action.setAccessionNumber(filingCandidate != null
+                ? filingCandidate.accessionNumber()
+                : filingRatio.accessionNumber());
+        corporateActionRepository.save(action);
+        existingSplits.add(action);
+        log.info("[{}] Detected split on {}: ratio {} (observed {}x, filing {} reports {}x)",
+                ticker, breakCandidate.breakDate(), String.format("%.4f", action.getRatio()),
+                String.format("%.3f", breakCandidate.observedMultiplier()), filingRatio.accessionNumber(),
+                String.format("%.4f", filingRatio.multiplier()));
+    }
+
+    /**
+     * Decides which price break, if any, each filing-stated ratio explains, keyed by break date.
+     *
+     * <p>A filing describes one split, so it may explain at most one break: the one closest to its
+     * ratio inside its filing window. A fact whose split is already stored elsewhere in that window
+     * explains nothing more. Without these two rules a real crash after a 2:1 split (a persistent
+     * 40-60% drop also reads as roughly 2x) would match the same filing and be stored as a second
+     * split.
+     */
+    private static Map<LocalDate, FilingRatioMatch> assignFilingRatios(
+            List<SplitPriceCorroborator.Corroboration> priceBreaks,
+            List<FilingSplitRatio> filingRatios,
+            List<CorporateAction> existingSplits) {
+        Map<LocalDate, FilingRatioMatch> assigned = new LinkedHashMap<>();
+        for (FilingSplitRatio fact : filingRatios) {
+            double multiplier = orientFilingRatio(fact, priceBreaks, existingSplits);
+            SplitPriceCorroborator.Corroboration best = null;
+            double bestDistance = FILING_RATIO_TOLERANCE_LOG;
+            for (SplitPriceCorroborator.Corroboration breakCandidate : priceBreaks) {
+                double distance = logDistance(breakCandidate, multiplier);
+                if (inFilingWindow(fact, breakCandidate.breakDate()) && distance <= bestDistance) {
+                    best = breakCandidate;
+                    bestDistance = distance;
+                }
+            }
+            if (best == null || explainedElsewhere(fact, multiplier, best.breakDate(), existingSplits)) {
+                continue;
+            }
+            FilingRatioMatch current = assigned.get(best.breakDate());
+            if (current == null || bestDistance < current.distance()) {
+                assigned.put(best.breakDate(), new FilingRatioMatch(multiplier, fact.accessionNumber(), bestDistance));
+            }
+        }
+        return assigned;
+    }
+
+    /**
+     * Which way round to read a fact. Filers disagree on how to tag a reverse split (GE's 1:8 as
+     * 0.125, others as 8), so a fact stated as a forward multiplier may be read as its reciprocal,
+     * but only when nothing in its window confirms it as stated: neither a matching break nor an
+     * already-stored split of that size. A real forward split shows its own break or is already
+     * stored, which keeps a 2:1 filing from turning a later doubling of the price into a 1:2
+     * reverse split even when the scan misses the split's own break (a gap in the price data, or a
+     * date that came from share counts). A fact already stated as a reverse multiplier is never
+     * flipped.
+     */
+    private static double orientFilingRatio(
+            FilingSplitRatio fact,
+            List<SplitPriceCorroborator.Corroboration> priceBreaks,
+            List<CorporateAction> existingSplits) {
+        double stated = fact.multiplier();
+        if (stated < 1.0) {
+            return stated;
+        }
+        for (CorporateAction action : existingSplits) {
+            if (action.getRatio() != null
+                    && action.getEffectiveDate() != null
+                    && Math.abs(action.getRatio() * stated - 1.0) < RECONCILE_RATIO_TOLERANCE
+                    && inFilingWindow(fact, action.getEffectiveDate())) {
+                return stated;
+            }
+        }
+        for (SplitPriceCorroborator.Corroboration breakCandidate : priceBreaks) {
+            if (inFilingWindow(fact, breakCandidate.breakDate())
+                    && logDistance(breakCandidate, stated) <= FILING_RATIO_TOLERANCE_LOG) {
+                return stated;
+            }
+        }
+        return 1.0 / stated;
+    }
+
+    /** Whether a split of this size is already stored in the fact's window, away from {@code breakDate}. */
+    private static boolean explainedElsewhere(
+            FilingSplitRatio fact, double multiplier, LocalDate breakDate, List<CorporateAction> existingSplits) {
+        for (CorporateAction action : existingSplits) {
+            if (action.getRatio() != null
+                    && action.getEffectiveDate() != null
+                    && Math.abs(action.getRatio() * multiplier - 1.0) < RECONCILE_RATIO_TOLERANCE
+                    && inFilingWindow(fact, action.getEffectiveDate())
+                    && Math.abs(ChronoUnit.DAYS.between(action.getEffectiveDate(), breakDate))
+                            > EXPLAINED_BREAK_WINDOW_DAYS) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a split on {@code date} is close enough to when the fact was filed to be its subject. */
+    private static boolean inFilingWindow(FilingSplitRatio fact, LocalDate date) {
+        return !fact.filed().isBefore(date.minusDays(FILING_RATIO_FILED_BEFORE_DAYS))
+                && !fact.filed().isAfter(date.plusDays(FILING_RATIO_FILED_AFTER_DAYS));
+    }
+
+    private static double logDistance(SplitPriceCorroborator.Corroboration breakCandidate, double multiplier) {
+        return Math.abs(Math.log(breakCandidate.observedMultiplier()) - Math.log(multiplier));
+    }
+
+    /** Each stated multiplier, plus its reciprocal when that is a reverse split (see {@link #orientFilingRatio}). */
+    private static List<Double> filingScanMultipliers(List<FilingSplitRatio> filingRatios) {
+        Set<Double> multipliers = new LinkedHashSet<>();
+        for (FilingSplitRatio fact : filingRatios) {
+            multipliers.add(fact.multiplier());
+            if (fact.multiplier() > 1.0) {
+                multipliers.add(1.0 / fact.multiplier());
+            }
+        }
+        return List.copyOf(multipliers);
+    }
+
+    private List<SharesEntry> parseSharesEntries(JsonNode root) {
+        JsonNode sharesNode = navigatePath(root,
+                "facts", "dei", "EntityCommonStockSharesOutstanding", "units", "shares");
+        List<SharesEntry> entries = new ArrayList<>();
+        if (sharesNode == null || !sharesNode.isArray()) {
+            return entries;
+        }
+        for (JsonNode entry : sharesNode) {
+            String form = entry.has("form") ? entry.get("form").asString() : "";
+            if (!isRelevantSplitForm(form) || !entry.has("val") || !entry.has("end")) {
+                continue;
+            }
+            long val = entry.get("val").asLong();
+            if (val > 0) {
+                entries.add(new SharesEntry(LocalDate.parse(entry.get("end").asString()), val));
+            }
+        }
+        entries.sort(Comparator.comparing(SharesEntry::date));
+        removeDuplicateDates(entries);
+        return entries;
+    }
+
+    /** Split ratios the company tagged in its own filings (new shares per old share). */
+    private List<FilingSplitRatio> parseFilingSplitRatios(JsonNode root) {
+        List<FilingSplitRatio> ratios = new ArrayList<>();
+        for (String tag : SPLIT_RATIO_TAGS) {
+            JsonNode facts = navigatePath(root, "facts", "us-gaap", tag, "units", "pure");
+            if (facts == null || !facts.isArray()) {
+                continue;
+            }
+            for (JsonNode fact : facts) {
+                String form = fact.has("form") ? fact.get("form").asString() : "";
+                if (!isRelevantSplitForm(form) || !fact.has("val") || !fact.has("filed")) {
+                    continue;
+                }
+                double multiplier = fact.get("val").asDouble();
+                if (multiplier <= 0 || Math.abs(multiplier - 1.0) < RATIO_TOLERANCE) {
+                    continue;
+                }
+                ratios.add(new FilingSplitRatio(multiplier, LocalDate.parse(fact.get("filed").asString()),
+                        fact.has("accn") ? fact.get("accn").asString() : null));
+            }
+        }
+        return ratios;
     }
 
     private boolean hasSplitNear(List<CorporateAction> existingSplits, LocalDate date) {
@@ -506,6 +733,14 @@ public class EquitySplitDetector {
     }
 
     private record SharesEntry(LocalDate date, long shares) {
+    }
+
+    /** One XBRL split-ratio fact: {@code multiplier} is new shares per old (20 for 20:1, 0.125 for 1:8). */
+    private record FilingSplitRatio(double multiplier, LocalDate filed, String accessionNumber) {
+    }
+
+    /** @param distance log distance from the break's observed move, to pick between competing facts */
+    private record FilingRatioMatch(double multiplier, String accessionNumber, double distance) {
     }
 
     private record SharesPair(SharesEntry prev, SharesEntry curr, double snappedRaw) {

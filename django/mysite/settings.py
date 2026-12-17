@@ -22,6 +22,7 @@ INSTALLED_APPS = [
     'changeflow.apps.ChangeflowConfig',
     'blog.apps.BlogConfig',
     'entertainment.apps.EntertainmentConfig',
+    'monitoring.apps.MonitoringConfig',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -46,6 +47,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'monitoring.middleware.RequestActivityLoggingMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     # History
@@ -167,10 +169,48 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
-    # JWT authentication
+    # JWT authentication (records verified user on HttpRequest for activity monitoring logs)
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'monitoring.auth.TrackingJWTAuthentication',
     ),
+    'DEFAULT_THROTTLE_RATES': {
+        'quote': env('QUOTE_THROTTLE_RATE', default='30/min'),
+    },
+    # Nginx is the single reverse proxy in front of Django (X-Forwarded-For);
+    # taking only the rightmost entry prevents callers from spoofing the header
+    # to bypass IP-based throttles. Update NUM_PROXIES if another proxy (e.g.,
+    # an ALB or CDN) is added in front of Nginx, or all clients will share a
+    # single throttle bucket under the proxy's IP.
+    'NUM_PROXIES': 1,
 }
 
 HOME_URL = env("HOME_URL", default="/")
+
+# Format stdout lines with ISO timestamp + level so CloudWatch Logs and Logs
+# Insights can filter Django events the same way as Spring Boot.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": "INFO",
+    },
+    "loggers": {
+        "django": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+    },
+}
