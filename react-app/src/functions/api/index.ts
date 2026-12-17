@@ -18,7 +18,6 @@ export {
   usePostTicketMutation,
   useGetAccountsQuery,
   useGetAccountQuery,
-  useGetDjangoQuartersQuery,
   useLazyGetQuoteQuery,
   useLoginMutation,
   usePostUserMutation,

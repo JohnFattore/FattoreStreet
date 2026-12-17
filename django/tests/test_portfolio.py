@@ -418,25 +418,3 @@ class QuoteThrottleTest(BaseAPITestCase):
             self.quote_url, {'symbol': 'GOOG'}, HTTP_X_FORWARDED_FOR="203.0.113.6"
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-
-
-class QuarterlyDataTest(BaseAPITestCase):
-    """Tests for the quarterly-data endpoint (public, calls yfinance)."""
-
-    def setUp(self):
-        super().setUp()
-        self.url = reverse('quarterly-data')
-        patch("portfolio.views.get_quarterly_data", return_value={
-            "income": [{"date": "2023-Q3", "revenue": 100000}],
-            "balance_sheet": [],
-            "cashflow": [],
-        }).start()
-        self.addCleanup(patch.stopall)
-
-    def test_quarterly_data(self):
-        response = self.client.get(self.url, {'ticker': 'AAPL'})
-        self.assertEqual(response.status_code, 200)
-
-    def test_quarterly_data_missing_ticker(self):
-        response = self.client.get(self.url)
-        self.assertEqual(response.status_code, 400)

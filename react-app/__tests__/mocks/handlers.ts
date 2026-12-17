@@ -847,36 +847,6 @@ export const handlers = [
     );
   }),
 
-  // --- Quarterly data (Django / yfinance) ---
-
-  http.get(portfolioApiBaseUrl.concat("quarterly-data/"), () => {
-    return Response.json(
-      [
-        {
-          year: 2024,
-          quarter: 4,
-          periodEnd: "2024-12-28",
-          revenues: 124300000000,
-          netIncomeLoss: 36330000000,
-          operatingIncomeLoss: 42832000000,
-          grossProfit: 58274000000,
-          earningsPerShareBasic: 2.41,
-          earningsPerShareDiluted: 2.4,
-          assets: 364980000000,
-          liabilities: 308030000000,
-          stockholdersEquity: 56950000000,
-          cashAndCashEquivalentsAtCarryingValue: 29943000000,
-          accountsReceivableNetCurrent: 66243000000,
-          inventoryNet: 7286000000,
-          netCashProvidedByUsedInOperatingActivities: 29943000000,
-          paymentsOfDividends: 3800000000,
-          paymentsForRepurchaseOfCommonStock: 25000000000,
-        },
-      ],
-      { status: 200 },
-    );
-  }),
-
   // --- Mutations ---
 
   http.post(usersApiBaseUrl.concat("users/"), () => {

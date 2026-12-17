@@ -19,7 +19,6 @@ import type {
   IRestaurant,
   IReview,
   ISplitRow,
-  IYFinanceQuarter,
 } from "../../interfaces";
 import { logout } from "../../reducers/authActions";
 import { axiosBaseQuery } from "./baseQuery";
@@ -693,14 +692,6 @@ export const djangoApi = createApi({
         withAuth: false,
       }),
     }),
-    getDjangoQuarters: builder.query<IYFinanceQuarter[], string>({
-      query: (ticker) => ({
-        url: "portfolio/api/quarterly-data/",
-        method: "GET",
-        params: { ticker },
-        withAuth: false,
-      }),
-    }),
     getCurrentUser: builder.query<ICurrentUser, void>({
       query: () => ({
         url: "users/api/me/",
@@ -1036,7 +1027,6 @@ export const {
   usePostTicketMutation,
   useGetAccountsQuery,
   useGetAccountQuery,
-  useGetDjangoQuartersQuery,
   useLoginMutation,
   usePostUserMutation,
   useGetRestaurantsQuery,

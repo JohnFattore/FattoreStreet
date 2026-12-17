@@ -15,7 +15,6 @@ from .helper import (
     percent_change,
     get_historical_prices,
     get_market_reference_dates,
-    get_quarterly_data,
     get_historical_dividends,
     get_historical_splits,
     QuoteFetchError,
@@ -198,17 +197,3 @@ class AssetHistoricalSplitsRetrieveView(APIView):
         for date, value in splits.items():
             output.append({"date": date, "value": value})
         return Response(output)
-
-class QuarterlyDataRetrieveView(APIView):
-    authentication_classes = []
-    permission_classes = [AllowAny]
-    def get(self, request):
-        qs = TickerQuerySerializer(data=request.query_params)
-        qs.is_valid(raise_exception=True)
-        ticker = qs.validated_data["ticker"]
-        try:
-            data = get_quarterly_data(ticker)
-        except Exception as e:
-            logger.exception("Error fetching quarterly data for %s", ticker)
-            raise serializers.ValidationError({"ticker": str(e)})
-        return Response(data)

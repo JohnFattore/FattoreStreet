@@ -16,7 +16,6 @@ from portfolio.helper import (
     get_historical_prices,
     get_historical_splits,
     get_market_reference_dates,
-    get_quarterly_data,
     get_realtime_price,
     get_yfinance_data,
     is_market_open,
@@ -304,70 +303,3 @@ class PercentChangeTests(TestCase):
 
     def test_returns_na_when_no_historical_price(self):
         self.assertEqual(percent_change(Decimal("110"), None), "N/A")
-
-
-class QuarterlyDataTests(LocMemCacheTestCase):
-    """Tests for quarterly financial statement extraction."""
-
-    def _get(self, income_stmt, balance_sheet=None, cashflow=None):
-        mock_ticker = MagicMock()
-        mock_ticker.quarterly_income_stmt = income_stmt
-        mock_ticker.quarterly_balance_sheet = balance_sheet if balance_sheet is not None else pd.DataFrame()
-        mock_ticker.quarterly_cashflow = cashflow if cashflow is not None else pd.DataFrame()
-        with patch("portfolio.helper.yf.Ticker", return_value=mock_ticker):
-            return get_quarterly_data("AAPL")
-
-    def test_builds_records_with_field_mapping(self):
-        income = pd.DataFrame(
-            {pd.Timestamp("2024-03-31"): [1000.0, 100.0]},
-            index=["Total Revenue", "Net Income"],
-        )
-        balance = pd.DataFrame(
-            {pd.Timestamp("2024-03-31"): [5000.0]},
-            index=["Total Assets"],
-        )
-
-        result = self._get(income, balance)
-
-        self.assertEqual(len(result), 1)
-        record = result[0]
-        self.assertEqual(record["year"], 2024)
-        self.assertEqual(record["quarter"], 1)
-        self.assertEqual(record["periodEnd"], "2024-03-31")
-        self.assertEqual(record["revenues"], 1000.0)
-        self.assertIsInstance(record["revenues"], float)  # numpy converted via .item()
-        self.assertEqual(record["assets"], 5000.0)
-        # Empty cashflow statement leaves cashflow fields as None
-        self.assertIsNone(record["netCashProvidedByUsedInOperatingActivities"])
-
-    def test_falls_back_to_alternate_row_labels(self):
-        income = pd.DataFrame(
-            {pd.Timestamp("2024-03-31"): [1000.0]},
-            index=["Revenue"],  # second label in _INCOME_STMT_FIELDS["revenues"]
-        )
-
-        result = self._get(income)
-
-        self.assertEqual(result[0]["revenues"], 1000.0)
-
-    def test_excludes_pre_2008_quarters(self):
-        income = pd.DataFrame(
-            {
-                pd.Timestamp("2007-12-31"): [900.0],
-                pd.Timestamp("2024-03-31"): [1000.0],
-            },
-            index=["Total Revenue"],
-        )
-
-        result = self._get(income)
-
-        self.assertEqual([r["periodEnd"] for r in result], ["2024-03-31"])
-
-    def test_cached_result_short_circuits(self):
-        cache.set("quarterly_data_AAPL", [])
-
-        with patch("portfolio.helper.yf.Ticker") as mock_ticker_cls:
-            result = get_quarterly_data("AAPL")
-
-        self.assertEqual(result, [])
-        mock_ticker_cls.assert_not_called()
