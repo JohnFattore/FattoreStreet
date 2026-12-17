@@ -182,6 +182,35 @@ class EdgarServiceTest {
     }
 
     @Test
+    void syncFrames_firstListedTagWinsForBalanceSheetFields() throws Exception {
+        when(assetRepository.findByIsFund(false)).thenReturn(List.of(asset(320193L)));
+        when(assetRepository.countByIsFund(true)).thenReturn(0L);
+        lenient().when(webService.fetchXbrlFrames(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn("{}");
+
+        // The company reports total inventory and its finished-goods subset. The fallback is fetched
+        // after the primary tag and must not overwrite it, as it did when getQuarterField had no
+        // balance-sheet cases and so always reported the field as unset.
+        when(webService.fetchXbrlFrames("us-gaap", "InventoryNet", "USD", "CY2026Q1I"))
+                .thenReturn(instantFrame("2026-03-31", 500));
+        when(webService.fetchXbrlFrames("us-gaap", "InventoryFinishedGoods", "USD", "CY2026Q1I"))
+                .thenReturn(instantFrame("2026-03-31", 120));
+        when(webService.fetchXbrlFrames("us-gaap", "StockholdersEquity", "USD", "CY2026Q1I"))
+                .thenReturn(instantFrame("2026-03-31", 900));
+        when(webService.fetchXbrlFrames("us-gaap", "CommonStockholdersEquity", "USD", "CY2026Q1I"))
+                .thenReturn(instantFrame("2026-03-31", 850));
+
+        edgarService.syncFrames(2026, LocalDate.of(2026, 4, 15));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Collection<Quarter>> captor = ArgumentCaptor.forClass(Collection.class);
+        verify(quarterService).batchUpsertQuarters(eq(2026), eq(1), captor.capture());
+        Quarter q1 = captor.getValue().iterator().next();
+        assertEquals(500L, q1.getInventoryNet());
+        assertEquals(900L, q1.getStockholdersEquity());
+    }
+
+    @Test
     void syncFramesFull_ignoresFramesForUnknownCiksAndNonQuarterPeriods() throws Exception {
         Asset apple = asset(320193L);
         when(assetRepository.findByIsFund(false)).thenReturn(List.of(apple));
@@ -306,5 +335,14 @@ class EdgarServiceTest {
                   {"cik": 320193, "start": "%s", "end": "%s", "val": %d, "fy": %d, "fp": "%s"}
                 ]}
                 """.formatted(start, end, val, fy, fp);
+    }
+
+    /** A balance-sheet (instant) frame: SEC sends no start date and no fiscal period for these. */
+    private static String instantFrame(String end, long val) {
+        return """
+                {"data": [
+                  {"cik": 320193, "end": "%s", "val": %d}
+                ]}
+                """.formatted(end, val);
     }
 }
