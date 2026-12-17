@@ -520,6 +520,12 @@ public class EdgarService {
             case "grossProfit" -> q.getGrossProfit();
             case "earningsPerShareBasic" -> q.getEarningsPerShareBasic();
             case "earningsPerShareDiluted" -> q.getEarningsPerShareDiluted();
+            case "assets" -> q.getAssets();
+            case "liabilities" -> q.getLiabilities();
+            case "stockholdersEquity" -> q.getStockholdersEquity();
+            case "cashAndCashEquivalentsAtCarryingValue" -> q.getCashAndCashEquivalentsAtCarryingValue();
+            case "accountsReceivableNetCurrent" -> q.getAccountsReceivableNetCurrent();
+            case "inventoryNet" -> q.getInventoryNet();
             case "netCashProvidedByUsedInOperatingActivities" ->
                     q.getNetCashProvidedByUsedInOperatingActivities();
             case "paymentsOfDividends" -> q.getPaymentsOfDividends();
