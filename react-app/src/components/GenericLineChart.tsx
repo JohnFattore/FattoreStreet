@@ -122,6 +122,7 @@ export default function GenericLineChart({
                       stroke={line.color}
                       strokeWidth={3}
                       dot={false}
+                      isAnimationActive={false}
                       activeDot={{ r: 6, strokeWidth: 0 }}
                     />
                   ))}
@@ -133,6 +134,7 @@ export default function GenericLineChart({
                   stroke={strokeColor}
                   strokeWidth={3}
                   dot={false}
+                  isAnimationActive={false}
                   activeDot={{ r: 6, strokeWidth: 0 }}
                 />
               )}
