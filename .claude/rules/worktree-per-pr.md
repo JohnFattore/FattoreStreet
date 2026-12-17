@@ -18,7 +18,7 @@ A feature branch left checked out in the main checkout also goes stale once its 
    git -C "$main" worktree add -b <branch> "$wt" origin/main
    ```
 
-2. Copy the git-ignored local env files from the main checkout. Without them, the pre-push hook's Django tests fail on a missing `SECRET_KEY`, and local Spring Boot runs lack their DB settings:
+2. Copy the git-ignored local env files from the main checkout. Without them, local Django tests fail on a missing `SECRET_KEY`, and local Spring Boot runs lack their DB settings:
 
    ```bash
    for f in django/mysite/.env springboot/.env; do
@@ -28,7 +28,7 @@ A feature branch left checked out in the main checkout also goes stale once its 
 
    A fresh clone may have neither file. Skip the missing ones, and tell the user which tests that leaves unable to run locally.
 
-   Never export `SECRET_KEY` in the shell to get the hook past the Django tests. Spring Boot's `SecApiApplicationTests` pins its own test value and fails when an environment variable overrides it.
+   Never export `SECRET_KEY` in the shell to get the Django tests running. Spring Boot's `SecApiApplicationTests` pins its own test value and fails when an environment variable overrides it.
 
 3. Do all edits, builds, commits and pushes in the worktree, using absolute paths (each Bash call starts back in the main checkout). Leave the main checkout's branch and working tree alone. Another session may be using them.
 
