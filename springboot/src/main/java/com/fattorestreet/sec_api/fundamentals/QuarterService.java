@@ -2,7 +2,6 @@ package com.fattorestreet.sec_api.fundamentals;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -10,7 +9,6 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.fattorestreet.sec_api.model.Asset;
 import com.fattorestreet.sec_api.model.Quarter;
 import com.fattorestreet.sec_api.repository.QuarterRepository;
 
@@ -22,76 +20,6 @@ public class QuarterService {
     // constructor
     public QuarterService(QuarterRepository quarterRepository) {
         this.quarterRepository = quarterRepository;
-    }
-
-    public Quarter saveQuarter(Quarter quarter) {
-        return quarterRepository.save(quarter);
-    }
-
-    public Quarter createOrUpdateQuarter(Quarter quarter) {
-        if (quarter.getYear() != null && quarter.getQuarter() != null) {
-            return quarterRepository.findByAssetAndYearAndQuarter(quarter.getAsset(), quarter.getYear(),
-                    quarter.getQuarter())
-                    .map(existing -> {
-                        updateQuarterFields(existing, quarter);
-                        return quarterRepository.save(existing);
-                    })
-                    .orElseGet(() -> {
-                        // secondary check by dates if year/quarter lookup failed
-                        return quarterRepository.findByAssetAndPeriodStartAndPeriodEnd(quarter.getAsset(),
-                                quarter.getPeriodStart(), quarter.getPeriodEnd())
-                                .map(existing -> {
-                                    updateQuarterFields(existing, quarter);
-                                    return quarterRepository.save(existing);
-                                })
-                                .orElseGet(() -> quarterRepository.save(quarter));
-                    });
-        }
-
-        if (quarter.getPeriodStart() != null && quarter.getPeriodEnd() != null) {
-            return quarterRepository
-                    .findByAssetAndPeriodStartAndPeriodEnd(quarter.getAsset(), quarter.getPeriodStart(),
-                            quarter.getPeriodEnd())
-                    .map(existing -> {
-                        updateQuarterFields(existing, quarter);
-                        return quarterRepository.save(existing);
-                    })
-                    .orElseGet(() -> quarterRepository.save(quarter));
-        }
-        return quarterRepository.save(quarter);
-    }
-
-    public void updateAssetQuarters(Asset asset, List<Quarter> newQuarters) {
-        // Safeguard: Merge duplicates within the incoming list first
-        Map<String, Quarter> consolidatedNew = new HashMap<>();
-        for (Quarter q : newQuarters) {
-            if (q.getPeriodStart() == null || q.getPeriodEnd() == null)
-                continue;
-            String key = q.getPeriodStart() + "|" + q.getPeriodEnd();
-            if (consolidatedNew.containsKey(key)) {
-                updateQuarterFields(consolidatedNew.get(key), q);
-            } else {
-                consolidatedNew.put(key, q);
-            }
-        }
-
-        List<Quarter> existingQuarters = quarterRepository.findByAsset(asset);
-        Map<String, Quarter> existingMap = existingQuarters.stream()
-                .filter(q -> q.getPeriodStart() != null && q.getPeriodEnd() != null)
-                .collect(Collectors.toMap(q -> q.getPeriodStart() + "|" + q.getPeriodEnd(), q -> q, (a, b) -> a));
-
-        List<Quarter> toSave = new ArrayList<>();
-        for (Quarter newQ : consolidatedNew.values()) {
-            Quarter existing = existingMap.get(newQ.getPeriodStart() + "|" + newQ.getPeriodEnd());
-
-            if (existing != null) {
-                updateQuarterFields(existing, newQ);
-                toSave.add(existing);
-            } else {
-                toSave.add(newQ);
-            }
-        }
-        quarterRepository.saveAll(toSave);
     }
 
     @Transactional

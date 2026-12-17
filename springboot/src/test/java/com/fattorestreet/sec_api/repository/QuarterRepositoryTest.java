@@ -44,7 +44,7 @@ class QuarterRepositoryTest {
         em.flush();
         em.clear();
 
-        Quarter loaded = repository.findByAssetAndYearAndQuarter(asset, 2024, 4).orElseThrow();
+        Quarter loaded = repository.findById(q.getId()).orElseThrow();
 
         assertEquals(new FieldSource("Revenues", FieldSource.Method.ANNUAL_MINUS_QUARTERS, "0000320193-25-000008"),
                 loaded.getFieldSource("revenues"));

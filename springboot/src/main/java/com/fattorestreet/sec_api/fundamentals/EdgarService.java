@@ -138,11 +138,6 @@ public class EdgarService {
 
     // --- Public entry point ---
 
-    public Map<String, Object> syncFramesFull() throws Exception {
-        SyncResult result = syncFrames(FRAMES_START_YEAR);
-        return Map.of("equitiesProcessed", result.equitiesProcessed(), "fundsSkipped", result.fundsSkipped());
-    }
-
     /**
      * Syncs XBRL frames for {@code startYear} through the current year.
      *
