@@ -15,7 +15,7 @@ Django 6 + Django REST Framework backend providing portfolio management, market 
 
 | App | Purpose |
 |-----|---------|
-| `portfolio` | Asset & account CRUD, yfinance adjusted-close prices/dividends/splits/info, quarterly financials |
+| `portfolio` | Asset & account CRUD, yfinance adjusted-close prices/dividends/splits/info |
 | `users` | User registration, JWT token management |
 | `chatbot` | Boglehead AI financial advisor (open-weight model on AWS Bedrock via the Converse API), with separate per-user conversations, plus a written analysis for the company comparison page (`POST chatbot/api/company-comparison/`, same throttle and token cap, own short system prompt in `chatbot/prompt.py`, each request recorded with its user in admin); the advisor's system prompt is built from `chatbot/context/*.md` (see [Advisor context](#advisor-context)) |
 | `restaurants` | Restaurant reviews and recommendations |

@@ -393,31 +393,6 @@ img {
   }
 }
 
-// -- Quarterly comparison --
-.quarterly-comparison {
-  margin-top: 1.5rem;
-
-  .card {
-    box-shadow: 0 0.125rem 0.25rem rgb(0 0 0 / 7.5%);
-    border: 0;
-  }
-
-  .text-center .spinner-border {
-    display: block;
-    margin: 0 auto;
-  }
-
-  th:not(:first-child),
-  td:not(:first-child) {
-    text-align: end;
-  }
-
-  td[colspan] {
-    text-align: center;
-    color: var(--bs-secondary-color);
-  }
-}
-
 // -- Admin page --
 .admin-page {
   padding: 1rem;

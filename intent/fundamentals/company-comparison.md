@@ -74,8 +74,8 @@ company can't be loaded, the page says so instead of showing one side. (inferred
 
 ## Non-goals
 
-- **Comparing against third-party figures.** See *Comparisons with third-party figures exist only in
-  development* in [fundamentals](README.md).
+- **Comparing against third-party figures.** See *The company page shows no third-party figures* in
+  [fundamentals](README.md).
 
 ## Open questions
 

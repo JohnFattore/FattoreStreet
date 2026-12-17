@@ -31,11 +31,10 @@ Funds don't file income statements or balance sheets in the same form, and askin
 requests against the SEC's rate limit. Fundamentals are loaded and shown for operating companies
 only.
 
-### Comparisons with third-party figures exist only in development
-The company page's quarterly table drawn from yfinance, and its side-by-side comparison of SEC
-figures with yfinance's, break *Only commercially free data is stored or shown* in
-[principles](../principles.md). The table is removed from the public page, and the comparison is
-reachable only in development as a diagnostic.
+### The company page shows no third-party figures
+A quarterly table drawn from yfinance, or a side-by-side comparison of SEC figures with yfinance's,
+breaks *Only commercially free data is stored or shown* in [principles](../principles.md). The
+company page shows only figures built from SEC filings, so neither appears on it.
 
 ## Non-goals
 
