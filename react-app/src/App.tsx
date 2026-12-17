@@ -13,7 +13,7 @@ import { useSelector, useDispatch } from "react-redux";
 import { AppDispatch, RootState } from "./main";
 import { djangoApi } from "./functions/api";
 import { logout } from "./reducers/userReducer";
-import { useEffect } from "react";
+import { Suspense, lazy, useEffect } from "react";
 import Chatbot from "./pages/Chatbot";
 import AssetView from "./pages/AssetView";
 import AccountView from "./pages/AccountView";
@@ -26,6 +26,12 @@ import Blog from "./pages/Blog";
 import BlogPost from "./pages/BlogPost";
 import LlmNotebook from "./pages/LlmNotebook";
 import { CompanyComparison } from "./pages/CompanyComparison";
+
+// Unlinked and rarely visited, so the bundled intent tree loads as its own
+// chunk instead of growing the main bundle every visitor downloads
+const Intent = lazy(() =>
+  import("./pages/Intent").then((module) => ({ default: module.Intent })),
+);
 
 // react router for all our routes
 export default function App() {
@@ -101,6 +107,15 @@ export default function App() {
         <Route path="/blog/llm-notebook" element={<LlmNotebook />} />
         <Route path="/blog/:slug" element={<BlogPost />} />
         <Route path="/user" element={<User />} />
+        {/* Unlinked: the intent tree, bundled from the repo at build time */}
+        <Route
+          path="/intent/*"
+          element={
+            <Suspense fallback={null}>
+              <Intent />
+            </Suspense>
+          }
+        />
         <Route path="*" element={<ErrorPage />} />
       </Routes>
       <p className="small text-muted">

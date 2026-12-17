@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { searchForWorkspaceRoot } from "vite";
 
 // Node >= 25 ships a stub localStorage global that shadows jsdom's Storage;
 // disable it so tests get jsdom's working localStorage. Workers inherit this env.
@@ -28,6 +29,12 @@ export default defineConfig({
     "import.meta.env.VITE_APP_SPRINGBOOT_URL": JSON.stringify(
       "http://127.0.0.1:8080/",
     ),
+  },
+  // Same as vite.config.ts: the /intent pages bundle the repo-root intent/
+  server: {
+    fs: {
+      allow: [searchForWorkspaceRoot(process.cwd()), "../intent"],
+    },
   },
   test: {
     globals: true,
