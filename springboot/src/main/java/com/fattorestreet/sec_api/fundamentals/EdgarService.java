@@ -16,6 +16,7 @@ import org.springframework.web.client.HttpClientErrorException;
 
 import com.fattorestreet.sec_api.client.WebService;
 import com.fattorestreet.sec_api.model.Asset;
+import com.fattorestreet.sec_api.model.FieldSource;
 import com.fattorestreet.sec_api.model.Quarter;
 import com.fattorestreet.sec_api.util.MarketTime;
 
@@ -91,6 +92,7 @@ public class EdgarService {
         LocalDate periodStart;
         LocalDate periodEnd;
         Map<String, Number> fields = new HashMap<>();
+        Map<String, FieldSource> sources = new HashMap<>();
     }
 
     /**
@@ -181,9 +183,14 @@ public class EdgarService {
         }
 
         // Phase 2: Fetch annual frames and derive missing quarters
+        int mixedConceptSkips = 0;
         for (int y = startYear; y <= currentYear; y++) {
             Map<Long, AnnualData> annualTotals = collectAnnualTotals(y, assetMap, stats);
-            deriveFromAnnualTotals(collected, annualTotals, assetMap);
+            mixedConceptSkips += deriveFromAnnualTotals(collected, annualTotals, assetMap);
+        }
+        if (mixedConceptSkips > 0) {
+            log.info("Left {} quarterly figures underived: the annual total and the other quarters were "
+                    + "reported under different XBRL concepts", mixedConceptSkips);
         }
 
         // Phase 2.5: Derive missing balance sheet fields
@@ -274,6 +281,7 @@ public class EdgarService {
                         Object value = valNode.isNumber()
                                 ? (valNode.isFloatingPointNumber() ? valNode.asDouble() : valNode.asLong())
                                 : null;
+                        String accn = accession(node);
 
                         // Skip if year/quarter unknown
                         if (year == 0 || qtr == 0)
@@ -297,9 +305,11 @@ public class EdgarService {
                             if (end.isAfter(quarter.getPeriodEnd()))
                                 quarter.setPeriodEnd(end);
                         }
-                        // Only set if this CIK's quarter doesn't already have a value for this field
-                        if (getQuarterField(quarter, fc.fieldName) == null) {
-                            setQuarterField(quarter, fc.fieldName, value);
+                        // First listed tag wins: only set if no earlier tag already filled this field.
+                        // A field has a source exactly when it has a value, so the source is the test.
+                        if (quarter.getFieldSource(fc.fieldName) == null
+                                && setQuarterField(quarter, fc.fieldName, value)) {
+                            quarter.putFieldSource(fc.fieldName, FieldSource.reported(tag, accn));
                         }
                     }
                 } catch (HttpClientErrorException.NotFound e) {
@@ -370,6 +380,7 @@ public class EdgarService {
                         // Only set if this CIK doesn't already have a value for this field
                         if (!data.fields.containsKey(fc.fieldName)) {
                             data.fields.put(fc.fieldName, value);
+                            data.sources.put(fc.fieldName, FieldSource.reported(tag, accession(node)));
                         }
                     }
                 } catch (HttpClientErrorException.NotFound e) {
@@ -396,9 +407,18 @@ public class EdgarService {
      * non-calendar fiscal years (e.g. MSFT ending June, AAPL ending September).
      *
      * EPS fields are skipped because they are not additive across quarters.
+     *
+     * A quarter is derived only when the annual total and all three known quarters were reported
+     * under the same XBRL concept. Tags are chosen per period, so a company that switched concepts
+     * mid-year (e.g. {@code SalesRevenueNet} to {@code RevenueFromContractWithCustomer...} under ASC
+     * 606), or whose fallback tags measure different things ({@code ProfitLoss} includes minority
+     * interests, {@code NetIncomeLoss} does not), would otherwise get a quarter that measures nothing.
+     *
+     * @return how many figures were left underived because the concepts didn't match
      */
-    private void deriveFromAnnualTotals(Map<String, Quarter> collected, Map<Long, AnnualData> annualTotals,
+    private int deriveFromAnnualTotals(Map<String, Quarter> collected, Map<Long, AnnualData> annualTotals,
             Map<Long, Asset> assetMap) {
+        int mixedConceptSkips = 0;
         for (Map.Entry<Long, AnnualData> entry : annualTotals.entrySet()) {
             Long cik = entry.getKey();
             AnnualData annual = entry.getValue();
@@ -452,6 +472,14 @@ public class EdgarService {
                 if (missingCount != 1)
                     continue;
 
+                FieldSource annualSource = annual.sources.get(fc.fieldName);
+                if (!sameConcept(annualSource, quarters, missingIndex, fc.fieldName)) {
+                    mixedConceptSkips++;
+                    log.debug("Not deriving {} for CIK {}: annual {} and quarters use different concepts",
+                            fc.fieldName, cik, annualSource.tag());
+                    continue;
+                }
+
                 double derivedVal = annualVal.doubleValue() - sum;
 
                 if (quarters[missingIndex] == null) {
@@ -467,9 +495,35 @@ public class EdgarService {
                     quarters[missingIndex] = derived;
                 }
 
-                setQuarterField(quarters[missingIndex], fc.fieldName, derivedVal);
+                if (setQuarterField(quarters[missingIndex], fc.fieldName, derivedVal)) {
+                    quarters[missingIndex].putFieldSource(fc.fieldName, new FieldSource(annualSource.tag(),
+                            FieldSource.Method.ANNUAL_MINUS_QUARTERS, annualSource.accn()));
+                }
             }
         }
+        return mixedConceptSkips;
+    }
+
+    /**
+     * Whether every quarter other than {@code missingIndex} reported {@code field} under the same
+     * concept as the annual total.
+     */
+    private static boolean sameConcept(FieldSource annualSource, Quarter[] quarters, int missingIndex,
+            String field) {
+        for (int i = 0; i < quarters.length; i++) {
+            if (i == missingIndex)
+                continue;
+            FieldSource quarterSource = quarters[i].getFieldSource(field);
+            if (quarterSource == null || !annualSource.tag().equals(quarterSource.tag()))
+                return false;
+        }
+        return true;
+    }
+
+    /** The filing's accession number, or null when the frame doesn't carry one. */
+    private static String accession(JsonNode node) {
+        JsonNode accn = node.get("accn");
+        return accn == null || accn.isNull() ? null : accn.asString();
     }
 
     /**
@@ -486,9 +540,10 @@ public class EdgarService {
         }
     }
 
-    private void setQuarterField(Quarter q, String field, Object val) {
+    /** Sets {@code field} on {@code q}; returns whether {@code field} is one it maps and was set. */
+    private boolean setQuarterField(Quarter q, String field, Object val) {
         if (val == null || !(val instanceof Number num))
-            return;
+            return false;
         switch (field) {
             case "revenues" -> q.setRevenues(num.longValue());
             case "netIncomeLoss" -> q.setNetIncomeLoss(num.longValue());
@@ -508,8 +563,11 @@ public class EdgarService {
             case "paymentsOfDividends" -> q.setPaymentsOfDividends(num.longValue());
             case "paymentsForRepurchaseOfCommonStock" -> q.setPaymentsForRepurchaseOfCommonStock(num.longValue());
             // field is not one this method maps onto Quarter; ignore it
-            default -> {}
+            default -> {
+                return false;
+            }
         }
+        return true;
     }
 
     private Number getQuarterField(Quarter q, String field) {
@@ -536,12 +594,16 @@ public class EdgarService {
         // Exactly one of the three may be missing; derive it from assets = liabilities + equity.
         // Spelling out each operand's null check (rather than counting non-nulls) is what lets
         // the compiler see that the arithmetic below can never unbox a null.
+        FieldSource identity = new FieldSource(null, FieldSource.Method.BALANCE_SHEET_IDENTITY, null);
         if (a == null && l != null && e != null) {
             q.setAssets(l + e);
+            q.putFieldSource("assets", identity);
         } else if (l == null && a != null && e != null) {
             q.setLiabilities(a - e);
+            q.putFieldSource("liabilities", identity);
         } else if (e == null && a != null && l != null) {
             q.setStockholdersEquity(a - l);
+            q.putFieldSource("stockholdersEquity", identity);
         }
     }
 }

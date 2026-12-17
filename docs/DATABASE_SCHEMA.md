@@ -329,6 +329,7 @@ UQ `(cik, accession_number)`.
 | `assets`, `liabilities`, `stockholders_equity`, `cash_and_cash_equivalents_at_carrying_value`, `accounts_receivable_net_current`, `inventory_net` | bigint | Balance sheet |
 | `net_cash_provided_by_used_in_operating_activities`, `payments_of_dividends`, `payments_for_repurchase_of_common_stock` | bigint | Cash flow |
 | `earnings_per_share_basic`, `earnings_per_share_diluted` | double | |
+| `field_sources` | jsonb | Provenance per figure (V7), keyed by Java field name: `{"revenues": {"tag": "Revenues", "method": "REPORTED", "accn": "0000320193-24-000123"}}`. `method` is `REPORTED`, `ANNUAL_MINUS_QUARTERS` or `BALANCE_SHEET_IDENTITY`; `tag` is null for the identity. A set figure has an entry, a null one has none. Null on rows not re-synced since V7 |
 
 UQ `(asset_id, year, quarter)`.
 

@@ -1,7 +1,10 @@
 package com.fattorestreet.sec_api.model;
 
 import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.Map;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -11,7 +14,9 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.envers.Audited;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Audited
@@ -52,6 +57,14 @@ public class Quarter {
     private Long netCashProvidedByUsedInOperatingActivities;
     private Long paymentsOfDividends;
     private Long paymentsForRepurchaseOfCommonStock;
+
+    /**
+     * Provenance of each figure above, keyed by its Java field name ({@code "revenues"}, ...). A
+     * figure that is set has an entry; one that is null has none. Stored as jsonb.
+     */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "field_sources")
+    private Map<String, FieldSource> fieldSources = new HashMap<>();
 
     @ManyToOne
     @JoinColumn(name = "asset_id")
@@ -224,5 +237,28 @@ public class Quarter {
 
     public void setAsset(Asset asset) {
         this.asset = asset;
+    }
+
+    public Map<String, FieldSource> getFieldSources() {
+        return fieldSources;
+    }
+
+    public void setFieldSources(Map<String, FieldSource> fieldSources) {
+        this.fieldSources = fieldSources;
+    }
+
+    /** The provenance of {@code field}, or null. Rows loaded before provenance was recorded have none. */
+    public FieldSource getFieldSource(String field) {
+        return fieldSources == null ? null : fieldSources.get(field);
+    }
+
+    /**
+     * Records the provenance of {@code field}. Replaces the map rather than mutating it, so a row
+     * loaded with a null column, or a map shared with another quarter, is never edited in place.
+     */
+    public void putFieldSource(String field, FieldSource source) {
+        Map<String, FieldSource> updated = fieldSources == null ? new HashMap<>() : new HashMap<>(fieldSources);
+        updated.put(field, source);
+        fieldSources = updated;
     }
 }

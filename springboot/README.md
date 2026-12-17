@@ -6,7 +6,7 @@ A Spring Boot 3.4 microservice providing SEC EDGAR financial data for all public
 
 - Fetches quarterly financial data from SEC EDGAR XBRL filings
 - Bulk sync of all XBRL frames (2009 to present), plus a nightly Fargate task that syncs a recent year window (`APP_RUN_MODE=fundamentals-load`)
-- Derives missing quarterly values from annual totals
+- Derives missing quarterly values from annual totals, and records each figure's XBRL tag, filing and derivation method
 - Calculates Trailing Twelve Months (TTM) metrics and Year-over-Year (YoY) growth
 - Calculates financial ratios (net margin, gross margin, ROA, debt-to-assets)
 - Ticker/CIK mapping from SEC ticker endpoints (including SEC mutual fund ticker index for ETF/fund coverage)
@@ -203,6 +203,17 @@ curl "http://localhost:8080/index-members?code=FAT1000"
 each concept and period it pulls one payload covering every filer, keeps the CIKs matching a
 non-fund `Asset`, derives missing quarters from annual totals, and upserts by (asset, year,
 quarter).
+
+Each column can be filled by several us-gaap tags (revenue alone has five fallbacks), tried in the
+order `FRAME_CONCEPTS` lists them, and the first tag a company reported wins. The winner is
+recorded per figure in `Quarter.fieldSources` (`quarters.field_sources`, jsonb): the tag, the
+accession number of the filing, and the method (`REPORTED`, `ANNUAL_MINUS_QUARTERS`, or
+`BALANCE_SHEET_IDENTITY` for a figure solved from assets = liabilities + equity). A missing quarter is
+derived from the annual total only when the annual total and the other three quarters share one tag;
+a company that switched tags mid-year (e.g. at the 2018 ASC 606 change) or whose fallbacks measure
+different things (`ProfitLoss` includes minority interests, `NetIncomeLoss` does not) keeps the
+quarter empty instead, and the run logs how many figures it left underived. Rows loaded before
+provenance was recorded have a null `field_sources` until a sync revisits their year.
 
 **Scheduled run (Fargate):** runs nightly as an ephemeral task (`APP_RUN_MODE=fundamentals-load` via
 `FundamentalsLoadRunner`; see `deploy/terraform/README.md`), scheduled clear of the hist and index
