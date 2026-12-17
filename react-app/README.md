@@ -22,7 +22,7 @@ SPA built with [React 18](https://react.dev/) + [TypeScript](https://www.typescr
 
 ## Navigation
 
-`TopNavigation` has two rows. The top bar is the brand (links home), then Chatbot, Indexes, Economic Indicators, Portfolio, Blog and Profile. Portfolio opens a second row with Portfolio (`/portfolio`), Allocation (`/visualizer`) and Watchlist (`/watchlist`), shown on any of those pages and on `/account/:id`. Restaurants and Entertainment are not linked from the bar; their routes still work directly. The right of the top bar holds `NavbarSearch`, a site-wide security search: picking a match (or pressing Enter on a typed ticker) opens `/asset/:ticker`.
+`TopNavigation` has two rows. The top bar is the brand (links home), then Chatbot, Indexes, Economic Indicators, Portfolio, Blog and Profile. Portfolio opens a second row with Portfolio (`/portfolio`), Allocation (`/visualizer`) and Watchlist (`/watchlist`), shown on any of those pages and on `/account/:id`. Restaurants, Entertainment and the intent tree (`/intent`) are not linked from the bar; their routes still work directly. The right of the top bar holds `NavbarSearch`, a site-wide security search: picking a match (or pressing Enter on a typed ticker) opens `/asset/:ticker`.
 
 ## Pages & Routes
 
@@ -48,6 +48,7 @@ SPA built with [React 18](https://react.dev/) + [TypeScript](https://www.typescr
 | `/blog/llm-notebook`   | LlmNotebook        | The `LLM Notebook` learning topics, written by (and credited to) Claude                                                                                                                                              |
 | `/blog/:slug`          | BlogPost           | A single post, Markdown rendered via `react-markdown`                                                                                                                                                                |
 | `/user`                | User               | User profile and settings                                                                                                                                                                                            |
+| `/intent/*`            | Intent             | The repo's `intent/` tree, bundled at build time (`import.meta.glob`) and lazy-loaded as its own chunk; sidebar tree, breadcrumb, links rewritten to `/intent/...`. Unlinked                                         |
 
 ## Key Components
 

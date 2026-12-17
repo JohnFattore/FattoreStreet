@@ -5,12 +5,15 @@
 
 # Stage 1: React build (sass generates the gitignored custom.css that
 # index.html links, then Vite emits ../nginx/dist -- the /app layout mirrors
-# the repo so the relative outDir in vite.config.ts works)
+# the repo so the relative outDir in vite.config.ts and the ../intent glob
+# work)
 FROM node:26.13.1-slim AS react-build
 WORKDIR /app/react-app
 COPY react-app/package.json react-app/package-lock.json ./
 RUN npm ci
 COPY react-app/ ./
+# The /intent pages bundle the intent tree at build time
+COPY intent/ /app/intent/
 RUN npx sass src/styles/custom.scss src/styles/custom.css \
     && npm run build
 

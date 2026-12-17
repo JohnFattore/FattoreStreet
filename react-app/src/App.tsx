@@ -13,7 +13,7 @@ import { AppDispatch, RootState } from "./main";
 import { djangoApi } from "./functions/api";
 import { getSessionExpiryMs, hasActiveSession } from "./functions/auth";
 import { logout } from "./reducers/userReducer";
-import { useEffect } from "react";
+import { Suspense, lazy, useEffect } from "react";
 import Chatbot from "./pages/Chatbot";
 import AssetView from "./pages/AssetView";
 import AccountView from "./pages/AccountView";
@@ -30,6 +30,12 @@ import LlmNotebook from "./pages/LlmNotebook";
 import { CompanyComparison } from "./pages/CompanyComparison";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
+
+// Unlinked and rarely visited, so the bundled intent tree loads as its own
+// chunk instead of growing the main bundle every visitor downloads
+const Intent = lazy(() =>
+  import("./pages/Intent").then((module) => ({ default: module.Intent })),
+);
 
 // react router for all our routes
 export default function App() {
@@ -136,6 +142,15 @@ export default function App() {
         <Route path="/blog/llm-notebook" element={<LlmNotebook />} />
         <Route path="/blog/:slug" element={<BlogPost />} />
         <Route path="/user" element={<User />} />
+        {/* Unlinked: the intent tree, bundled from the repo at build time */}
+        <Route
+          path="/intent/*"
+          element={
+            <Suspense fallback={null}>
+              <Intent />
+            </Suspense>
+          }
+        />
         <Route path="*" element={<ErrorPage />} />
       </Routes>
       <p className="small text-muted">

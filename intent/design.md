@@ -49,6 +49,8 @@ first-time visitor leaves without seeing what makes it different. (inferred)
 - **The home page** features just three: the advisor, the indexes and the portfolio.
 - **Legacy apps** (restaurants, entertainment) are linked from neither. They keep working at their
   own addresses until they move out.
+- **This intent tree** is published as read-only pages on the site, but linked from neither. It's
+  for the author to read for now, at its own address.
 
 ## How the parts depend on each other
 
@@ -91,7 +93,8 @@ citizen of free sources* in [principles](principles.md)).
 
 ## Who can change what
 
-- **Anyone** can read the platform's public data, the blog and the recommendations.
+- **Anyone** can read the platform's public data, the blog, the recommendations and this intent
+  tree.
 - **A signed-in user** can change only their own data: holdings, reviews, conversations and the
   tickets they file. The watch list is kept only in the browser today (see
   [watch list](portfolio/watch-list.md)). See [accounts](accounts/README.md).
@@ -128,6 +131,12 @@ the limit.
 The price universe is about 24,000 symbols, most with no SEC filer behind them. Scanning them all
 for corporate actions takes days. Limiting detection to members of the broadest Fattore index keeps
 the work inside the rate limit while covering the securities users actually look at.
+
+### The intent tree is published from the repo, read-only
+The author wants a comfortable place to read the tree, and the repo's raw Markdown isn't one. The
+site renders the same files the repo holds, built into the web app at deploy time, so the published
+pages can never drift from the tree, and nothing about them can be edited on the site. No sign-in is
+needed: the tree says why the platform exists and what it must do, and holds nothing private.
 
 ### Merging is deploying
 A merge to the main branch builds the images and rolls them out with no manual step, so production
