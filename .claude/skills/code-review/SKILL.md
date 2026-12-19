@@ -39,7 +39,7 @@ Review code changes against the project's established conventions. Run `git diff
 - [ ] No authenticated route and no new admin endpoint -- a new job gets an `APP_RUN_MODE` and a schedule
 - [ ] Constructor injection; SLF4J logging; thin controllers with logic in `@Service` classes
 - [ ] Will pass the `mvn verify` gates: Spotless formatting, no wildcard imports, `-Werror` clean in `src/main`, no unused injected fields, zoned `now()` via `MarketTime`, `JsonNode.asString()` not `asText()`
-- [ ] New SEC fields added to both `FIELD_TO_TAGS` and `STOCK_FIELDS` (if balance-sheet)
+- [ ] A new fundamentals figure is in `EdgarService.FRAME_CONCEPTS` and in both `setQuarterField` and `getQuarterField`; a name missing from either switch is silently dropped
 - [ ] Lazy/bounded regex with a large alternation over filing text goes through `BoundedRegexInput`
 
 ## Feedback Format

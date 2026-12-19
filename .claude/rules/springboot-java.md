@@ -47,12 +47,6 @@ paths:
   - `MarketTime.STORAGE` (UTC) for audit timestamps only ever compared to other stored timestamps (created-at, extracted-at, last-detected-at)
   - A test must use the same constant as the production code it asserts against, or it turns zone-dependent at day boundaries
 
-## SEC EDGAR Patterns
-
-- `EdgarService` is the core service; it maps SEC XBRL tags to normalized field names via `FIELD_TO_TAGS`
-- The `STOCK_FIELDS` set distinguishes balance-sheet (instant) fields from income/cash-flow (duration) fields
-- When adding new SEC data fields, add the mapping to `FIELD_TO_TAGS` and, if it's a balance-sheet field, to `STOCK_FIELDS`
-
 ## Data Access
 
 - JPA + Hibernate with PostgreSQL
