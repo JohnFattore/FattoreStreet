@@ -132,6 +132,12 @@ class EdgarRepositoryTest {
 }
 ```
 
+## Gotchas
+
+- Zoned time: `JavaTimeDefaultTimeZone` is an error in tests too. Use the same `MarketTime` constant (`MARKET` or `STORAGE`) as the production code under test, or the test turns zone-dependent at day boundaries
+- A `@Mock` field that feeds `@InjectMocks` may never be read in the test, yet deleting it injects `null`. Leave it
+- `src/test` is exempt from `-Werror`, but Spotless and the no-wildcard-imports check still apply (static wildcards like `import static org.mockito.Mockito.*` are fine)
+
 ## Shared Test Helpers (`testsupport/`)
 
 - `PcapTestData` — builds IEX TOPS pcap byte streams programmatically (no committed binaries) for `PcapParser`/`IexHistService` tests

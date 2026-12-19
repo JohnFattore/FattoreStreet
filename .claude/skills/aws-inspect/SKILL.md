@@ -38,6 +38,17 @@ into the transcript. Use `describe-secret` to inspect metadata instead.
 If `AWS_PROFILE` is set in the environment, respect it. Otherwise the default profile
 is correct.
 
+## Credentials
+
+- `AWS_PROFILE=fattorestreet` is set in `.claude/settings.json`. It assumes role
+  `FattoreStreetDeveloper` (IAM user `claude-code` can do nothing else), so sessions
+  expire hourly and every call is attributable
+- Never read or write `~/.aws/*`. Profile setup is a human step: `deploy/iam/CONSOLE-SETUP.md`
+- On `AccessDenied`, the fix is to widen the policy JSON in `deploy/iam/` (rendered by
+  `deploy/iam/render.sh`) and have a human apply it from CloudShell. Never reach for
+  another credential, profile, or admin key
+- CI is separate: it authenticates through OIDC role `github-deploy-fattorestreet`
+
 ## Mental model that makes findings obvious
 
 The cluster runs **one-shot tasks only**. A healthy steady state is **zero running

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code when working inside `springboot/`.
 
-Conventions are covered by the path-scoped rule `.claude/rules/springboot-java.md`, auto-loaded when working with `springboot/**/*.java`.
+Conventions are in the code-review checklist, `.claude/skills/code-review/SKILL.md`.
 
 ## Quality Gates
 

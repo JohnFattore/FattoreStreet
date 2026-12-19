@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code when working inside `django/`.
 
-Conventions are covered by the path-scoped rule `.claude/rules/django-drf.md`, auto-loaded when working with `django/**/*.py`.
+Conventions are in the code-review checklist, `.claude/skills/code-review/SKILL.md`.
 
 ## Writing Tests
 
