@@ -6,8 +6,10 @@ description: Build and maintain the intent tree in intent/, the human-readable s
 # Intent
 
 `intent/` is a tree of Markdown files that says **why** the app exists and **what** each part must
-do. The code is the **how** and is derived from the tree. The tree replaces the old constitution,
-specs and docs, so it has to be complete enough to build from and honest about what is unconfirmed.
+do. The code is the **how** and is derived from the tree. Why the tree leads, and why guesses are
+marked, is the principle *Intent is decided before code* in `intent/principles.md`; this skill is
+how that principle is carried out. The tree replaces the old constitution, specs and docs, so it
+has to be complete enough to build from and honest about what is unconfirmed.
 
 It's meant to be read by people. Keep it loose: prose over process, no numbering, no bookkeeping.
 
