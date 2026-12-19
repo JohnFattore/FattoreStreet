@@ -140,7 +140,7 @@
         <module name="ConstantName">
             <!-- Permits lowerCamelCase alongside SCREAMING_SNAKE_CASE. Required
                  by the SLF4J convention this repo mandates in
-                 .claude/rules/springboot-java.md:
+                 .claude/skills/code-review/SKILL.md:
                    private static final Logger log = LoggerFactory.getLogger(X.class);
                  Renaming 21 loggers to satisfy the default pattern would break a
                  documented convention to satisfy a lint rule. -->

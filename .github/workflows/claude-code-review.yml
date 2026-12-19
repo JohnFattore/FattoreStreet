@@ -83,9 +83,8 @@ jobs:
           prompt: |
             Review the changes in this pull request against its base branch.
 
-            Follow the checklist in .claude/skills/code-review/SKILL.md and the
-            conventions in .claude/rules/. Each rule's `paths:` frontmatter says
-            which files it governs; rules without frontmatter always apply.
+            Follow the checklist in .claude/skills/code-review/SKILL.md, which
+            holds the project's conventions.
 
             Post the findings by calling mcp__github_comment__update_claude_comment,
             which edits the one sticky comment this PR already has. Do NOT use

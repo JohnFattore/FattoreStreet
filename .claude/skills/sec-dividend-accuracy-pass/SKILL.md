@@ -9,7 +9,7 @@ description: Hardens SEC dividend accuracy for equities (XBRL detection) or ETFs
 
 Improve dividend accuracy from SEC ingestion with small, measurable iterations. Equities and ETFs share the loop below; each has its own debug focus.
 
-Guardrail: SEC data remains the source of truth. yfinance is validation/debug only: never an ingestion source, never written to SEC dividend rows (see `data-licensing-commercial-free.md`).
+Guardrail: SEC data remains the source of truth. yfinance is validation/debug only: never an ingestion source, never written to SEC dividend rows. Only commercially free data may be stored or shown, so yfinance values stay in-memory comparisons and logs, gated to dev (see the data-licensing item in the `code-review` skill).
 
 ## Inputs to Gather First
 
