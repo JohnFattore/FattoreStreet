@@ -51,6 +51,18 @@ public class EdgarService {
         }
     }
 
+    /**
+     * The headline figures loaded from XBRL frames, one entry per {@link Quarter} field. Within an
+     * entry, {@code tags} are tried in order and the first concept a company reported wins, which is
+     * how retired or alternative concepts (e.g. {@code SalesRevenueNet}) still fill older periods.
+     * {@code isInstant} marks balance-sheet figures, which are point-in-time values: they are fetched
+     * from instant frames ({@code CY2024Q1I}) and never derived from annual totals.
+     *
+     * <p>Adding a figure takes an entry here, a case in both {@link #setQuarterField} and
+     * {@link #getQuarterField} (a name missing from either is dropped without error), a {@link Quarter}
+     * column with its Flyway migration, and the headline-figures requirement in
+     * {@code intent/fundamentals/quarterly-financials.md}, which lists them.
+     */
     private static final List<FrameConcept> FRAME_CONCEPTS = List.of(
             new FrameConcept("us-gaap",
                     List.of("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
