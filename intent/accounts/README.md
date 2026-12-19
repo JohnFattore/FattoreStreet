@@ -14,15 +14,15 @@ session state.
 
 This branch has two parts:
 
-- [Sign-in](sign-in.md): registering, signing in and staying signed in.
-- [Data ownership](data-ownership.md): a user's data is theirs alone.
+- [Sign-in](sign-in/README.md): registering, signing in and staying signed in.
+- [Data ownership](data-ownership/README.md): a user's data is theirs alone.
 
 ## Requirements
 
 ### Every area uses one shared ownership rule
 When each area writes its own ownership check, one forgets and leaks: that's how the restaurant
 review list and the change-request queue ended up open. All areas use the same rule from
-[data ownership](data-ownership.md), so a new area is safe by default. Today each area enforces
+[data ownership](data-ownership/README.md), so a new area is safe by default. Today each area enforces
 ownership on its own.
 
 ## Non-goals

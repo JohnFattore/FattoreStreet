@@ -11,6 +11,11 @@ It still runs on the main API (Django) next to accounts, because its reviews bel
 users. While it stays, it must not weaken the rest of the platform, so the rules below are about
 safety, not features.
 
+How it carries them out:
+
+- [Review access](review-access.md): read-only restaurants, owner-only reviews, and the one-review
+  rule.
+
 ## Requirements
 
 ### Only signed-in users can add a restaurant
@@ -19,7 +24,7 @@ account, per *Least privilege, no secrets in the repo* in [principles](../princi
 anyone can add one, signed in or not, which has to change.
 
 ### Reviews are private to their author
-Applies [data ownership](../accounts/data-ownership.md). A user sees, changes and deletes only their
+Applies [data ownership](../accounts/data-ownership/README.md). A user sees, changes and deletes only their
 own reviews, and a signed-out visitor gets nothing. A review can't be handed to another account.
 
 ### Exception: Yelp data is kept for now
@@ -28,6 +33,11 @@ Stored restaurants carry Yelp identifiers, star ratings and review counts, and t
 Yelp, under terms that restrict storing and displaying its data. The owner keeps them while the app
 is frozen rather than spend effort on a retired app. The exception covers only the data already
 stored: no new Yelp data is imported, and it ends when the app is retired or moved out.
+
+### A user reviews each restaurant at most once
+Two reviews of the same place by one person would contradict each other in the log and on the map.
+A second review of a restaurant the user has already reviewed is refused; changing an opinion means
+editing the existing review. (inferred)
 
 ## Non-goals
 

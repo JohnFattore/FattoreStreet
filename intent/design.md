@@ -84,12 +84,12 @@ citizen of free sources* in [principles](principles.md)).
 |---|---|---|
 | SEC EDGAR | Security universe, fundamentals, corporate actions, free-float shares | Yes |
 | IEX historical data | Daily raw prices | Yes |
-| FRED | Economic series | Government series, yes. Four privately owned series are kept under a named exception (see [series](economic-indicators/series.md)) |
+| FRED | Economic series | Government series, yes. Four privately owned series are kept under a named exception (see [series](economic-indicators/series/README.md)) |
 | AWS Bedrock (open-weight model) | The advisor's answers and the company comparison's written analysis | Generated per user; nothing licensed is stored. Prompts aren't used for training (see [advisor](advisor/README.md)) |
 | yfinance | Development diagnostics only, by principle | No. Still shown to users today; being removed (see [portfolio](portfolio/README.md)) |
 | Finnhub | Live quotes | No. To be removed last, replaced by the latest close (see [portfolio](portfolio/README.md)) |
 | Yelp | Restaurant data, legacy | No. Kept under a temporary exception while the app is frozen (see [restaurants](restaurants/README.md)) |
-| A fund provider's holdings file | Development-only check of an index against the one it approximates | Unverified, so never shown or used as an input (see [benchmark comparison](indexes/benchmark-comparison.md)) |
+| A fund provider's holdings file | Development-only check of an index against the one it approximates | Unverified, so never shown or used as an input (see [benchmark comparison](indexes/benchmark-comparison/README.md)) |
 
 ## Who can change what
 
@@ -97,7 +97,7 @@ citizen of free sources* in [principles](principles.md)).
   tree.
 - **A signed-in user** can change only their own data: holdings, reviews, conversations and the
   tickets they file. The watch list is kept only in the browser today (see
-  [watch list](portfolio/watch-list.md)). See [accounts](accounts/README.md).
+  [watch list](portfolio/watch-list/README.md)). See [accounts](accounts/README.md).
 - **The author** writes the blog and the recommendations, and reads the operational monitoring and
   diagnostic views. Blog posts live in the repo and merging publishes them, so the repo is the
   editor and the history. See [blog](blog/README.md) and [operations](operations/README.md).

@@ -10,16 +10,16 @@ summary they can't audit.
 
 Holdings belong to one signed-in user, so they live in the main API (Django) alongside accounts,
 where ownership is enforced, and they're valued using the market data the rest of the platform
-builds. See [data ownership](../accounts/data-ownership.md) and [market data](../market-data/README.md).
+builds. See [data ownership](../accounts/data-ownership/README.md) and [market data](../market-data/README.md).
 (inferred)
 
 This branch has five parts:
 
-- [Holdings](holdings.md): a user's accounts and the positions in them.
-- [Performance](performance.md): what those positions returned, and how that compares with the market.
-- [Watch list](watch-list.md): securities a user follows but doesn't hold.
-- [Security page](security-page.md): the per-security view every other page links to.
-- [Security search](security-search.md): finding a security by name or ticker from anywhere on the site.
+- [Holdings](holdings/README.md): a user's accounts and the positions in them.
+- [Performance](performance/README.md): what those positions returned, and how that compares with the market.
+- [Watch list](watch-list/README.md): securities a user follows but doesn't hold.
+- [Security page](security-page/README.md): the per-security view every other page links to.
+- [Security search](security-search/README.md): finding a security by name or ticker from anywhere on the site.
 
 ## Requirements
 
@@ -33,7 +33,7 @@ off, not an allowed state, and live quotes are expected to be the last piece to 
 ### The current price is the latest end-of-day close
 No free source of live quotes is known, and the root's *Not real-time* says end of day is enough.
 Wherever a page shows a security's current price, it's the most recent close from
-[raw prices](../market-data/raw-prices.md), labelled with its date.
+[raw prices](../market-data/raw-prices/README.md), labelled with its date.
 
 ## Non-goals
 

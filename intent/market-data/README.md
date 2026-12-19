@@ -15,10 +15,10 @@ shown* and *Primary sources are the truth* in [principles](../principles.md).
 
 This branch has four parts:
 
-- [Security universe](security-universe.md): which securities exist, who files for them, which are funds.
-- [Raw prices](raw-prices.md): what traded, stored as it happened.
-- [Corporate actions](corporate-actions.md): the splits and dividends found in filings.
-- [Adjusted prices](adjusted-prices.md): raw prices corrected for those actions, so returns are real.
+- [Security universe](security-universe/README.md): which securities exist, who files for them, which are funds.
+- [Raw prices](raw-prices/README.md): what traded, stored as it happened.
+- [Corporate actions](corporate-actions/README.md): the splits and dividends found in filings.
+- [Adjusted prices](adjusted-prices/README.md): raw prices corrected for those actions, so returns are real.
 
 Users depend on it when viewing a security's price history and total return. Other branches depend
 on it too: indexes rank by market value, fundamentals ratios use price, and portfolios are valued at

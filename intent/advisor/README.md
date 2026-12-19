@@ -21,8 +21,13 @@ Conversations belong to a signed-in user.
 
 This branch has two parts:
 
-- [Persona](persona.md): the outlook the advisor speaks from, and the line it doesn't cross.
-- [Conversation history](conversation-history.md): what's remembered, and who can see it.
+- [Persona](persona/README.md): the outlook the advisor speaks from, and the line it doesn't cross.
+- [Conversation history](conversation-history/README.md): what's remembered, and who can see it.
+
+How it works:
+
+- [Model calls](model-calls.md): how a question becomes one Bedrock call, and how failures reach the user.
+- [Spend controls](spend-controls.md): the sign-in, per-user limit, monthly ledger and backstop that cap the bill.
 
 ## Requirements
 
