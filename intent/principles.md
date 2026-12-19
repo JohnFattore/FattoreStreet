@@ -45,6 +45,13 @@ permission to go unnoticed. No credential is ever committed, and each service an
 the access it actually uses. A public endpoint exposes only read access to public data. Anything that
 changes shared data runs as a scheduled job, not as an endpoint.
 
+### Intent is decided before code
+When the code is the only record, the reasons behind a behavior are lost first, and a later change
+can quietly undo a decision nobody remembers making. (inferred) This tree is the source of truth: a
+change to what the platform does or shows updates the tree first, in the same change, and code that
+disagrees with the tree is a bug, not a new decision. Anything the tree states without the owner's
+confirmation is marked as inferred, so a guess is never mistaken for a decision.
+
 ### Every change is tested and reviewed
 One maintainer has no second pair of eyes except the automated gate, and a gate that can be loosened
 quietly guards nothing. Behavior changes ship with tests. Every check must pass before a change
