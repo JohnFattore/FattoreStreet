@@ -19,8 +19,12 @@ service stays unauthenticated (see *The market-data service never serves user-ow
 
 This branch has two parts:
 
-- [Monitoring](monitoring.md): logs, error rates, scheduled-job health and host capacity.
-- [Diagnostics](diagnostics.md): author-only data-accuracy checks against third-party sources.
+- [Monitoring](monitoring/README.md): logs, error rates, scheduled-job health and host capacity.
+- [Diagnostics](diagnostics/README.md): author-only data-accuracy checks against third-party sources.
+
+How it carries out the branch-wide rules below:
+
+- [Staff gate](staff-gate.md): how operational views are kept staff-only and read-only.
 
 ## Requirements
 

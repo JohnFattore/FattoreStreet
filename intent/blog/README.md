@@ -14,9 +14,9 @@ much as to code.
 
 This branch has three parts:
 
-- [Reading](reading.md): how visitors find and read posts.
-- [Journal](journal.md): the author's own posts.
-- [LLM Notebook](llm-notebook.md): study topics written by Claude, labelled as such.
+- [Reading](reading/README.md): how visitors find and read posts.
+- [Journal](journal/README.md): the author's own posts.
+- [LLM Notebook](llm-notebook/README.md): study topics written by Claude, labelled as such.
 
 ## Requirements
 

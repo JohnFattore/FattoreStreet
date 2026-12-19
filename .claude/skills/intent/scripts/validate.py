@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Validate the intent tree: every branch has a README, every node has a why, links resolve.
+"""Validate the intent tree: every branch has a README, every node has a why, links resolve, and
+how sections appear only in how leaves.
 
 Exits 1 when any error is found.
 """
@@ -13,6 +14,8 @@ from pathlib import Path
 
 REQUIREMENT_HEADING = re.compile(r"^### \S")
 WHY_HEADING = re.compile(r"^## Why\s*$", re.MULTILINE)
+HOW_HEADING = re.compile(r"^## How\s*$", re.MULTILINE)
+REQUIREMENTS_HEADING = re.compile(r"^## Requirements\s*$", re.MULTILINE)
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 INFERRED = re.compile(r"\(inferred", re.IGNORECASE)
 
@@ -23,7 +26,13 @@ class Node:
     text: str
 
     @property
+    def is_how(self) -> bool:
+        return bool(HOW_HEADING.search(self.text))
+
+    @property
     def requirements(self) -> int:
+        if self.is_how:
+            return 0
         return sum(1 for line in self.text.splitlines() if REQUIREMENT_HEADING.match(line))
 
     @property
@@ -68,6 +77,11 @@ def check(root: Path, nodes: list[Node]) -> list[str]:
         relative = node.path.relative_to(root)
         if node.path not in exempt and not WHY_HEADING.search(node.text):
             errors.append(f"{relative}: no '## Why' section")
+        if node.is_how:
+            if node.path.name == "README.md" or node.path.parent == root:
+                errors.append(f"{relative}: '## How' belongs only in a how leaf, not a branch or top-level node")
+            if REQUIREMENTS_HEADING.search(node.text):
+                errors.append(f"{relative}: a how leaf has no '## Requirements'; move them to its parent")
         for target in LINK.findall(node.text):
             if re.match(r"^[a-z]+:", target) or target.startswith("#"):
                 continue
@@ -77,10 +91,11 @@ def check(root: Path, nodes: list[Node]) -> list[str]:
 
 
 def print_summary(root: Path, nodes: list[Node]) -> None:
-    print(f"{'node':<45} {'reqs':>5} {'inferred':>9} {'open q':>7}")
+    print(f"{'node':<60} {'kind':>5} {'reqs':>5} {'inferred':>9} {'open q':>7}")
     for node in nodes:
         relative = str(node.path.relative_to(root))
-        print(f"{relative:<45} {node.requirements:>5} {node.inferred:>9} {node.open_questions:>7}")
+        kind = "how" if node.is_how else "what"
+        print(f"{relative:<60} {kind:>5} {node.requirements:>5} {node.inferred:>9} {node.open_questions:>7}")
     print()
 
 

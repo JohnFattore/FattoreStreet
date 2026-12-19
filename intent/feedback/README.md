@@ -11,8 +11,8 @@ triages tickets in its built-in admin screens rather than in a separate tool.
 
 This branch has two parts:
 
-- [Tickets](tickets.md): signed-in users report a problem or make a request.
-- [Change requests](change-requests.md): the author's private work queue.
+- [Tickets](tickets/README.md): signed-in users report a problem or make a request.
+- [Change requests](change-requests/README.md): the author's private work queue.
 
 ## Non-goals
 

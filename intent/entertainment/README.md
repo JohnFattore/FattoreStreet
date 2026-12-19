@@ -18,7 +18,7 @@ below still hold. Like restaurants, it isn't added to while it waits. (inferred)
 
 This branch has one part:
 
-- [Recommendations](recommendations.md): the author's curated list, readable by anyone.
+- [Recommendations](recommendations/README.md): the author's curated list, readable by anyone.
 
 ## Non-goals
 
@@ -27,7 +27,7 @@ This branch has one part:
   questions for little gain.
 - **A second page in the web app.** An unlinked web app page with a hard-coded album list, useful
   links and ratio definitions duplicated this branch. It goes; the ratio definitions move to
-  [derived metrics](../fundamentals/derived-metrics.md).
+  [derived metrics](../fundamentals/derived-metrics/README.md).
 - **A link from the web app's top bar or home page.** It's reachable only at its own address while
   it heads out. See *The front door* in [design](../design.md).
 

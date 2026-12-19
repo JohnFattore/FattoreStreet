@@ -3,9 +3,10 @@
 This tree is the source of truth for why FattoreStreet exists and what each part of it must do. The
 code is derived from it, for the reason given in *Intent is decided before code* in
 [principles](principles.md). Each folder is a branch, and its README explains why that area exists
-in terms of this page. To understand any requirement, read from here down to it. Constraints that apply
-everywhere are in [principles](principles.md), and how the product is shaped to meet them is in
-the [high-level design](design.md).
+in terms of this page. To understand any requirement, read from here down to it. The deepest leaves
+under some requirements explain how the platform carries them out, without code names. Constraints
+that apply everywhere are in [principles](principles.md), and how the product is shaped to meet them
+is in the [high-level design](design.md).
 
 ## Who it is for
 
