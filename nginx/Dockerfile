@@ -7,7 +7,7 @@
 # index.html links, then Vite emits ../nginx/dist -- the /app layout mirrors
 # the repo so the relative outDir in vite.config.ts and the ../intent glob
 # work)
-FROM node:26.13.1-slim AS react-build
+FROM node:26.15.0-slim AS react-build
 WORKDIR /app/react-app
 COPY react-app/package.json react-app/package-lock.json ./
 RUN npm ci
