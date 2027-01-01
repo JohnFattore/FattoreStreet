@@ -50,7 +50,7 @@ LEARNING_TOPIC_AUTHOR = "claude"
 ISSUE_NUMBER_PREFIX = re.compile(r"^\d+_")
 
 # Every post carries a version stamp on the line below its title, written by the
-# blog-editor skill:
+# blog-editor or learning-topic skill:
 #   _FattoreStreet @ [`f337c3fe`](https://github.com/.../tree/f337c3fe...) - 2026-07-19_
 # Its date is the post's vintage, which is what gets published rather than the
 # moment the deploy happened to run.

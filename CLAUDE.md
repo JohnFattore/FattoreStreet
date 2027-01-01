@@ -82,7 +82,7 @@ Django mounts each app under its own prefix (`users/`, `portfolio/`, `restaurant
 - `chatbot/` — Boglehead AI advisor (open-weight model on AWS Bedrock, Converse API)
 - `restaurants/` — Restaurant reviews/recommendations
 - `changeflow/` — Changelog + feedback tickets
-- `blog/` — Blog posts with categories and tags. Content is Markdown in `blog/journal/` (the author's posts) and `blog/learning-topics/` (daily study topics, filenames prefixed with their GitHub issue number, filed under the `LLM Notebook` category). The files ship in the image and are the source of truth; `deploy/deploy.sh` runs `manage.py sync_blog_posts` on every deploy, so merging to `main` publishes. Posts match on slug derived from the filename — see `django/README.md`, and the `blog-editor` skill for the file format
+- `blog/` — Blog posts with categories and tags. Content is Markdown in `blog/journal/` (the author's posts) and `blog/learning-topics/` (daily study topics, filenames prefixed with their GitHub issue number, filed under the `LLM Notebook` category). The files ship in the image and are the source of truth; `deploy/deploy.sh` runs `manage.py sync_blog_posts` on every deploy, so merging to `main` publishes. Posts match on slug derived from the filename — see `django/README.md`, and the `blog-editor` (journal) and `learning-topic` skills for the file formats
 - `entertainment/` — Media recommendations (books, movies, shows, music, podcasts, games, websites)
 - `monitoring/` — Staff-only (`IsAdminUser`) read-only operational API querying CloudWatch Logs (`FilterLogEvents` and Logs Insights) and CloudWatch Metrics (`GetMetricData`) for the `/admin` dashboard
 
