@@ -59,7 +59,7 @@ Publication date comes from the version stamp under the title (`_FattoreStreet @
 
 Front matter is optional and fenced by `---`. Supported keys: `title`, `slug`, `excerpt`, `categories`, `tags`, `published_at`, `cover_image_url`; anything else is an error. Without it, the title comes from the first `#` heading and the excerpt from the first real paragraph (the version stamp and source lines are skipped). Use `slug:` to pin a post whose filename does not match the slug it is already published under.
 
-The format itself is owned by the `blog-editor` skill (`.claude/skills/blog-editor/`).
+The formats are owned by two skills: `blog-editor` for journal posts (`.claude/skills/blog-editor/`) and `learning-topic` for learning topics (`.claude/skills/learning-topic/`).
 
 ## Advisor context
 

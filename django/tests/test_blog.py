@@ -19,8 +19,9 @@ from blog.management.commands.sync_blog_posts import (
 from blog.models import Category, Post, Tag
 from tests.base import BaseAPITestCase
 
-# The header block every post carries, written by the blog-editor skill: title,
-# version stamp, and (for a learning topic) the source issue.
+# The header block every post carries, written by the blog-editor and
+# learning-topic skills: title, version stamp, and (for a learning topic) the
+# source issue.
 STAMP = (
     "_FattoreStreet @ [`f337c3fe`]"
     "(https://github.com/JohnFattore/FattoreStreet/tree/f337c3fe) — 2026-07-19_"
